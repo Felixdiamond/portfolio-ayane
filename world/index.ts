@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { on, type Button, type PartId } from "@/lib/bus";
+import { holdOf } from "@/lib/scroll";
 import { Board, PARTS, VIA } from "./board";
 import { Console } from "./console";
 import { Dust } from "./dust";
@@ -409,8 +410,7 @@ export class World {
     this.table = l.stops.map(({ id, top, height }) => {
       const raw = STOPS[id];
       const y = Math.max(0, top + height / 2 - this.h / 2);
-      // Rest for part of the time the text is pinned; the shell needs nearly all of it to type in
-      const rest = Math.max(0, (height - this.h) / 2) * (id === "shell" ? 0.9 : 0.55);
+      const rest = holdOf(id, height, this.h);
       return { id, raw, stop: fill(raw), from: y - rest, to: y + rest };
     });
     if (resized) {
