@@ -1,0 +1,22 @@
+.main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.5rem;
+  min-height: 100svh;
+  padding: var(--gutter);
+}
+
+.main h1 {
+  font-size: 34vw;
+  line-height: 0.75;
+}
+
+.main p {
+  font-size: 1.5rem;
+}
+
+.main a {
+  font-weight: 640;
+  text-underline-offset: 0.3em;
+}

@@ -1,0 +1,107 @@
+/* Every button on the page, whatever its shape: it leans toward the pointer,
+   fills from where it was entered, and drains to where it was left. */
+[data-btn] {
+  --fill: var(--ink);
+  --on-fill: var(--paper);
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  overflow: clip;
+  isolation: isolate;
+  text-decoration: none;
+  transform: translate(var(--tx, 0), var(--ty, 0));
+  transition: transform 0.7s cubic-bezier(0.2, 1.6, 0.4, 1), color 0.28s, scale 0.35s cubic-bezier(0.2, 1.8, 0.4, 1);
+}
+
+[data-btn]::before {
+  content: "";
+  position: absolute;
+  top: var(--my, 50%);
+  left: var(--mx, 50%);
+  z-index: -1;
+  width: 250%;
+  aspect-ratio: 1;
+  background: var(--fill);
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.55s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+[data-btn][data-tone="solid"] {
+  --fill: #ff7a2e;
+  --on-fill: #1d0a03;
+  color: var(--paper);
+  background: var(--ink);
+}
+
+[data-btn]:active {
+  scale: 0.94;
+}
+
+@media (hover: hover) {
+  [data-btn]:hover {
+    color: var(--on-fill);
+  }
+
+  [data-btn]:hover::before {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* The label rolls over like a counter */
+[data-btn] > [data-label] {
+  position: relative;
+  display: inline-block;
+  overflow: clip;
+  overflow-clip-margin: 0.1em;
+}
+
+[data-label] {
+  --roll: 0;
+}
+
+[data-btn] > [data-label]::after {
+  content: attr(data-label);
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+  transform: translateY(150%);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  [data-btn]:hover > [data-label] {
+    animation: roll 0.5s cubic-bezier(0.5, 0, 0.1, 1);
+  }
+
+  @keyframes roll {
+    0% { transform: none; }
+    49.9% { transform: translateY(-160%); }
+    50% { transform: translateY(160%); }
+    100% { transform: none; }
+  }
+}
+
+[data-btn] > [data-label]::after {
+  display: none;
+}
+
+/* Links: the line is redrawn, left to right */
+[data-line-link] {
+  text-decoration: none;
+  background: linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat;
+  padding-bottom: 0.18em;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  [data-line-link]:hover {
+    animation: redraw 0.7s cubic-bezier(0.6, 0, 0.1, 1);
+  }
+
+  @keyframes redraw {
+    0% { background-position: 100% 100%; background-size: 100% 2px; }
+    45% { background-position: 100% 100%; background-size: 0 2px; }
+    46% { background-position: 0 100%; background-size: 0 2px; }
+    100% { background-position: 0 100%; background-size: 100% 2px; }
+  }
+}

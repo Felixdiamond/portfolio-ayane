@@ -1,0 +1,82 @@
+.word {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.cell {
+  display: inline-block;
+  padding: 0.1em 0.045em 0.2em;
+  margin: -0.1em -0.045em -0.2em;
+  overflow: clip;
+  vertical-align: top;
+}
+
+.cell > span,
+.run {
+  display: inline-block;
+}
+
+/*
+ * Pressure. Letters come up from below at the narrowest, heaviest cut the
+ * font has, and open out as they surface. Only while the beat is on screen.
+ */
+:global(html[data-js]) .cell > span {
+  font-stretch: 62%;
+  font-weight: 900;
+  opacity: 0;
+  transform: translateY(108%) rotate(5deg);
+  transform-origin: 0 100%;
+  transition: none;
+}
+
+:global(html[data-js] [data-on="in"]) .cell > span {
+  font-stretch: inherit;
+  font-weight: inherit;
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 0.95s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--i) * 24ms),
+    font-stretch 1.25s cubic-bezier(0.2, 1.25, 0.3, 1) calc(var(--i) * 24ms + 60ms),
+    font-weight 1.1s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--i) * 24ms + 60ms),
+    opacity 0.1s linear calc(var(--i) * 24ms);
+}
+
+:global(html[data-js] [data-on="past"]) .cell > span {
+  font-stretch: inherit;
+  font-weight: inherit;
+  transform: translateY(-112%);
+  opacity: 1;
+  transition: transform 0.42s cubic-bezier(0.6, 0, 0.9, 0.3) calc(var(--i) * 8ms);
+}
+
+:global(html[data-js]) .run {
+  opacity: 0;
+  filter: blur(5px);
+  transform: translateY(0.9em);
+}
+
+:global(html[data-js] [data-on="in"]) .run {
+  opacity: 1;
+  filter: none;
+  transform: none;
+  transition:
+    transform 0.8s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--i) * 11ms + 220ms),
+    opacity 0.5s linear calc(var(--i) * 11ms + 220ms),
+    filter 0.5s linear calc(var(--i) * 11ms + 220ms);
+}
+
+:global(html[data-js] [data-on="past"]) .run {
+  transition: opacity 0.22s, filter 0.22s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global(html[data-js]) .cell > span,
+  :global(html[data-js]) .run {
+    font-stretch: inherit;
+    font-weight: inherit;
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}

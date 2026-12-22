@@ -1,96 +1,81 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
-import { ThemeProvider } from "./provider";
-import { Navbar } from "@/components/ui/Navbar";
+import "./buttons.css";
 
-const archivo = Archivo({
-  subsets: ["latin"],
-  axes: ["wdth"],
+const archivo = localFont({
+  src: "./fonts/Archivo-VF.woff2",
   variable: "--font-archivo",
+  weight: "100 900",
+  declarations: [{ prop: "font-stretch", value: "62% 125%" }],
   display: "swap",
+  adjustFontFallback: "Arial",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains",
+const mono = localFont({
+  src: "./fonts/JetBrainsMono-VF.woff2",
+  variable: "--font-mono",
+  weight: "400 700",
   display: "swap",
+  preload: false,
 });
+
+const SITE = "https://www.felixdawodu.com";
+const title = "Felix Dawodu, full-stack and systems engineer";
+const description =
+  "Felix Dawodu builds the whole stack, glass to copper: interfaces, AI infrastructure and hardware, from Lagos, Nigeria. Take the console apart and see.";
 
 export const viewport: Viewport = {
-  themeColor: "#0B0C0E",
+  themeColor: "#0b0d10",
+  viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://portfolio-ayane.vercel.app'),
-  title: "Felix Dawodu | Full-Stack & Systems Engineer",
-  description: "Felix Dawodu builds the whole stack, from polished interfaces down to bare metal. Full-stack engineering, AI infrastructure and hardware from Lagos, Nigeria.",
+  metadataBase: new URL(SITE),
+  alternates: { canonical: "/" },
+  title,
+  description,
   authors: [{ name: "Felix Dawodu" }],
-  keywords: [
-    "Full Stack Developer",
-    "Systems Engineer",
-    "AI Infrastructure",
-    "React",
-    "Node.js",
-    "Web Development",
-    "Software Engineering",
-    "TypeScript",
-    "Next.js"
-  ],
   openGraph: {
-    title: "Felix Dawodu | Full-Stack & Systems Engineer",
-    description: "The whole stack: glass to copper. Interfaces, AI infrastructure, and hardware.",
-    url: "https://portfolio-ayane.vercel.app",
-    siteName: "Felix Dawodu Portfolio",
-    images: [
-      {
-        url: "/images/portfolio-og-image.jpg",
-        width: 1200,
-        height: 630,
-        alt: "Felix Dawodu — Portfolio"
-      }
-    ],
+    title,
+    description,
+    url: SITE,
+    siteName: "Felix Dawodu",
+    images: [{ url: "/images/portfolio-og-image.jpg", width: 1200, height: 630, alt: "A smoked-glass handheld console with glowing copper inside, floating in front of the name Felix Dawodu" }],
     locale: "en_US",
-    type: "website"
+    type: "website",
   },
-  twitter: {
-    card: "summary_large_image",
-    title: "Felix Dawodu | Full-Stack & Systems Engineer",
-    description: "The whole stack: glass to copper.",
-    images: ["/images/portfolio-og-image.jpg"]
-  },
+  twitter: { card: "summary_large_image", title, description, images: ["/images/portfolio-og-image.jpg"] },
   icons: {
     icon: [
-      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
-      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
-      { url: '/favicon-96x96.png', sizes: '96x96', type: 'image/png' },
-      { url: '/favicon-192x192.png', sizes: '192x192', type: 'image/png' }
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "/favicon-192x192.png", sizes: "192x192", type: "image/png" },
     ],
-    shortcut: ['/favicon.ico'],
-    apple: [
-      { url: '/favicon-180x180.png', sizes: '180x180', type: 'image/png' },
-    ],
+    shortcut: ["/favicon.ico"],
+    apple: [{ url: "/favicon-180x180.png", sizes: "180x180", type: "image/png" }],
   },
-  manifest: '/site.webmanifest',
+  manifest: "/site.webmanifest",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+const person = {
+  "@context": "https://schema.org",
+  "@type": "Person",
+  name: "Felix Dawodu",
+  url: SITE,
+  jobTitle: "Full-stack and systems engineer",
+  address: { "@type": "PostalAddress", addressLocality: "Lagos", addressCountry: "NG" },
+  sameAs: ["https://github.com/Felixdiamond", "https://www.linkedin.com/in/felix-dawodu-ba2b08211", "https://x.com/ayanesenpai_"],
+};
+
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={`${archivo.variable} ${jetbrainsMono.variable} ${archivo.className}`}>
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="dark"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <Navbar />
-          {children}
-        </ThemeProvider>
+    <html lang="en" data-ink="light" className={`${archivo.variable} ${mono.variable}`} suppressHydrationWarning>
+      <body>
+        {/* Text only hides itself when there is a script around to bring it back */}
+        <script dangerouslySetInnerHTML={{ __html: "document.documentElement.dataset.js=1" }} />
+        {children}
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(person) }} />
       </body>
     </html>
   );

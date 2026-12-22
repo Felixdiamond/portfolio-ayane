@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# felixdawodu.com
 
-## Getting Started
-
-First, run the development server:
+A portfolio that is one object: a handheld console, taken apart from glass to copper.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+bun install
+bun dev        # http://localhost:3000
+bun run build
+bun run lint
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## How it is put together
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Where | What |
+| --- | --- |
+| `app/`, `components/`, `data/` | The page. Server-rendered text, complete without any 3D. Edit words in `data/index.ts`. |
+| `world/` | The 3D, written against plain three.js. Runs in a Web Worker on an `OffscreenCanvas`, so it can never block the page. |
+| `lib/stage.ts` | The bridge. Measures the page, sends scroll and pointer to the worker, relays events. |
+| `lib/bus.ts` | Typed events. The only way the page and the world talk. |
+| `lib/sound.ts` | Foley and ambience. Loads nothing until someone turns sound on. |
 
-This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
+### The film
 
-## Learn More
+Scrolling interpolates between rows of one table, `world/stops.ts`. Each row is a camera, a light, a temperature
+and how far apart the console is. An element with `data-stop="name"` in the page is where that row happens.
+To add a scene: add a row, add a `<Beat stop="name">`.
 
-To learn more about Next.js, take a look at the following resources:
+`heat` (0 to 1) is the whole palette. Lamps, blocks, dust and sound all take their colour from it.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### The parts
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js/) - your feedback and contributions are welcome!
+- `screen.ts` draws the 128x64 display with Canvas 2D: colour is a block's colour, alpha is its height. `pixels.ts` turns that into 8,192 blocks.
+- `descent.ts` is the game. It knows nothing about rendering or input, so it can be simulated headlessly to tune difficulty.
+- `board.ts` routes its own traces from a seed. `surface.ts` adds the wear.
+- `post.ts` is the lens: bloom, depth of field, grain.
+- `senbonzakura.ts` is a secret.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+Reduced motion, no WebGL, no GPU and no JavaScript are all handled: the text always survives.

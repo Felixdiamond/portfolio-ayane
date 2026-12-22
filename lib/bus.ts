@@ -1,0 +1,54 @@
+import type { GameEvent } from "@/world/descent";
+import type { ReleasePhase } from "@/world/senbonzakura";
+
+/**
+ * A tiny typed event bus. The DOM (React) and the 3D world (plain three.js)
+ * never import each other; they only talk through these events.
+ */
+type Events = {
+  /** Console buttons, from the keyboard, the 3D model or the on-screen pad. */
+  press: Button;
+  release: Button;
+  /** VideoTranslator: which language the display is speaking. */
+  language: number;
+  /** Free AI Gateway: which provider gets the request. */
+  provider: number;
+  /** Chromaflow: a wallpaper index, or an image the visitor dropped in. */
+  wallpaper: number | ImageBitmap;
+  /** Chromaflow: palette extracted from the current wallpaper. */
+  palette: string[];
+  /** Something on the board was triggered from its caption. */
+  part: { id: PartId; value?: number | boolean };
+  /** In or out of the game. */
+  play: boolean;
+  game: GameEvent;
+  /** Senbonzakura, step by step. */
+  senbon: ReleasePhase;
+  sheathe: void;
+  /** Which beat the camera is at, and how hot it is there. */
+  beat: { id: string; heat: number };
+  /** Small interface sounds. */
+  touch: "hover" | "tap";
+  /** The glass took a hit. */
+  crack: number;
+  sound: boolean;
+  bankai: void;
+  ready: void;
+};
+
+export type Button = "up" | "down" | "left" | "right" | "a" | "b";
+export type PartId = "deck" | "fan" | "plant" | "bridge" | "coil" | "adder";
+
+type Handler<K extends keyof Events> = (payload: Events[K]) => void;
+const handlers = new Map<keyof Events, Set<Handler<never>>>();
+
+export function on<K extends keyof Events>(event: K, handler: Handler<K>) {
+  let set = handlers.get(event);
+  if (!set) handlers.set(event, (set = new Set()));
+  set.add(handler as Handler<never>);
+  return () => void set.delete(handler as Handler<never>);
+}
+
+export function emit<K extends keyof Events>(event: K, ...args: Events[K] extends void ? [] : [Events[K]]) {
+  handlers.get(event)?.forEach((h) => (h as Handler<K>)(args[0] as Events[K]));
+}

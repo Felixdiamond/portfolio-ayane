@@ -1,0 +1,105 @@
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  color: #ffeaf1;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+:global(html[data-senbon]) .veil {
+  visibility: visible;
+}
+
+/* Its full name, set the way it would be carved */
+.name {
+  position: absolute;
+  top: 12vh;
+  right: clamp(1.25rem, 5vw, 5rem);
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  font-size: clamp(1.35rem, 2.6vw, 2.5rem);
+  font-weight: 600;
+  letter-spacing: 0.42em;
+  writing-mode: vertical-rl;
+  clip-path: inset(0 0 100% 0);
+  opacity: 0;
+}
+
+:global(html[data-senbon="rise"]) .name {
+  clip-path: inset(0);
+  opacity: 0.92;
+  transition: clip-path 2.1s cubic-bezier(0.6, 0, 0.1, 1) 0.5s, opacity 0.6s 0.5s;
+}
+
+:global(html:is([data-senbon="scatter"], [data-senbon="control"])) .name {
+  clip-path: inset(0);
+  opacity: 0;
+  filter: blur(9px);
+  transition: opacity 1.6s, filter 1.6s;
+}
+
+.call {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.18em;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif;
+  font-size: min(25vw, 42vh);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.call span {
+  opacity: 0;
+}
+
+:global(html:is([data-senbon="scatter"], [data-senbon="still"])) .call span {
+  animation: call 2.1s cubic-bezier(0.2, 0.7, 0.1, 1) both;
+}
+
+:global(html:is([data-senbon="scatter"], [data-senbon="still"])) .call span + span {
+  animation-delay: 0.24s;
+}
+
+@keyframes call {
+  0% { opacity: 0; transform: scale(1.5); filter: blur(26px); }
+  16% { opacity: 1; filter: blur(0); }
+  44% { opacity: 1; transform: scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: scale(0.94) translateY(-2.5vh); filter: blur(16px); }
+}
+
+.hint {
+  position: absolute;
+  inset: auto 0 clamp(1.5rem, 5vh, 3rem);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 5rem 1.25rem 0;
+  font-weight: 560;
+  text-shadow: 0 0 18px #12040c, 0 0 6px #12040c;
+  opacity: 0;
+  transform: translateY(1rem);
+  transition: opacity 0.8s, transform 0.9s var(--out);
+}
+
+:global(html[data-senbon="control"]) .hint {
+  opacity: 1;
+  transform: none;
+}
+
+.hint button {
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  font-weight: 620;
+  background: rgb(18 4 12 / 0.72);
+  border: 1px solid rgb(255 234 241 / 0.4);
+  border-radius: 100px;
+  pointer-events: none;
+}
+
+:global(html[data-senbon="control"]) .hint button {
+  pointer-events: auto;
+}

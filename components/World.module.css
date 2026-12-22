@@ -1,0 +1,17 @@
+.canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100vw;
+  height: 100lvh;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+:global(html[data-world="on"]) .canvas {
+  visibility: visible;
+}
+
+:global(html[data-world="off"]) .canvas {
+  display: none;
+}

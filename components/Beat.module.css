@@ -1,0 +1,72 @@
+.beat {
+  position: relative;
+  height: calc(var(--length) * 100vh);
+  height: calc(var(--length) * 100lvh);
+}
+
+.hold {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 100vh;
+  height: 100svh;
+  display: flex;
+  align-items: center;
+  padding: 5.5rem var(--gutter) 3rem;
+  pointer-events: none;
+}
+
+.text {
+  width: min(100%, 31rem);
+}
+
+.text :is(a, button, label, input) {
+  pointer-events: auto;
+}
+
+/* In the lab the sky is the clear part of the frame, so that is where text goes. */
+.hold[data-place="sky"] {
+  align-items: flex-start;
+  padding-top: 15vh;
+}
+
+.hold[data-place="top"] {
+  align-items: flex-start;
+}
+
+.hold[data-place="top"] .text {
+  width: 100%;
+}
+
+/* Whatever is not type (controls, hints) follows the letters in */
+:global(html[data-js]) .text > :global([data-late]) {
+  opacity: 0;
+  transform: translateY(1.4rem);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+:global(html[data-js]) .beat:global([data-on="in"]) .text > :global([data-late]) {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.5s 0.55s, transform 0.9s var(--out) 0.55s;
+}
+
+.beat:global(:not([data-on="in"])) .text :is(a, button, label, input) {
+  pointer-events: none;
+}
+
+@media (max-width: 820px), (max-aspect-ratio: 1/1) {
+  .hold {
+    align-items: flex-end;
+    padding-block: 4.5rem 1.5rem;
+  }
+
+  .hold[data-place="sky"],
+  .hold[data-place="top"] {
+    align-items: flex-start;
+  }
+
+  .text {
+    width: 100%;
+  }
+}

@@ -1,0 +1,28 @@
+.statement {
+  --wdth: 116%;
+  font-size: clamp(2rem, 3.5vw, 3.7rem);
+  line-height: 1.04;
+}
+
+.statement > span {
+  display: block;
+  margin-bottom: 0.42em;
+}
+
+.title {
+  --wdth: 112%;
+  font-size: clamp(2.6rem, 5.2vw, 5.5rem);
+}
+
+.lede {
+  margin-top: 1.4rem;
+  max-width: 24ch;
+  font-size: clamp(1.25rem, 1.75vw, 1.75rem);
+  line-height: 1.28;
+  letter-spacing: -0.01em;
+}
+
+.tools {
+  margin-top: 1.4rem;
+  color: var(--ink-soft);
+}
