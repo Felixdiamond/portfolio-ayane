@@ -159,7 +159,7 @@ export class Lens {
         c += n * uGrain;
         gl_FragColor = vec4(c, 1.0);
       }`,
-      { tMap: { value: null }, tBloom: { value: null }, tSoft: { value: null }, uSoft: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uGrain: { value: 0.022 }, uFlash: { value: 0 } }
+      { tMap: { value: null }, tBloom: { value: null }, tSoft: { value: null }, uSoft: { value: 0 }, uTime: { value: 0 }, uSpeed: { value: 0 }, uGrain: { value: 0.017 }, uFlash: { value: 0 } }
     );
   }
 

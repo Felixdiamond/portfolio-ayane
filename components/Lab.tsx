@@ -33,11 +33,11 @@ export default function Lab() {
           <p className={styles.kind}>
             <Words>{`${p.kind}.`}</Words>{" "}
             <strong>
-              <Words from={4}>{`${p.status}.`}</Words>
+              <Words after={330}>{`${p.status}.`}</Words>
             </strong>
           </p>
           <p className={styles.text}>
-            <Words from={6}>{p.text}</Words>
+            <Words after={360}>{p.text}</Words>
           </p>
           <div className={styles.controls} data-late data-needs-world>{CONTROLS[p.id]}</div>
         </Beat>

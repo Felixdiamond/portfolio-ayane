@@ -4,7 +4,7 @@ import TerminalSession from "./TerminalSession";
 
 /**
  * Career history as a shell session. The log is ordinary server-rendered
- * HTML; scrolling prints it, and then the prompt is yours.
+ * HTML; it types itself out when you arrive, and then the prompt is yours.
  */
 export default function Terminal() {
   return (

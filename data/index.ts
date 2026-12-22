@@ -11,11 +11,12 @@ export const SOCIALS = [
   { name: "WhatsApp", href: "https://wa.me/2348128939779" },
 ];
 
+/** One thought per group, one line per string. The breaks are part of the sentence. */
 export const STATEMENT = [
-  "Most developers stop at the framework.",
-  "I keep going.",
-  "Through the runtime. Past the API.",
-  "Down to the metal.",
+  ["Most developers stop", "at the framework."],
+  ["I keep going."],
+  ["Through the runtime.", "Past the API."],
+  ["Down to the metal."],
 ];
 
 /** Three depths, each pinned to the layer of the console it describes. */

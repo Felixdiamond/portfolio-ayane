@@ -15,6 +15,11 @@ export type Stop = {
   fov?: number;
   /** Slide the subject across the frame to make room for text, in viewport fractions. */
   shift?: [number, number];
+  /**
+   * The squarest window this framing was made for. In anything squarer the
+   * camera backs off, so the subject keeps out of the text beside it.
+   */
+  fits?: number;
   /** Same, for tall screens. */
   tall?: { shift?: [number, number]; back?: number };
   /** Rotation of the console itself. */
@@ -61,6 +66,7 @@ const field = (program: ProgramId, sky: [string, string], cam: V3, look: V3, mor
   fov: 34,
   shift: [0.17, 0],
   tall: { shift: [0, 0.2], back: 1.75 },
+  fits: 1.78,
   explode: 1,
   shatter: 1,
   lift: 0.34,
@@ -109,30 +115,30 @@ export const STOPS: Record<string, Stop> = {
     shatter: 0.5, lift: 0.06, glow: 0.9, board: 1, heat: 0, halo: 0.9, program: "console", sky: ["#0d1317", "#07090b"], ink: "light",
   },
   apart: {
-    cam: [-20.5, 6.4, 10.5], look: [0, -0.1, -0.7], fov: 32, shift: [0.2, 0], tall: { shift: [0, 0.17], back: 1.65 },
+    cam: [-23.2, 7.2, 11.9], look: [0, -0.1, -0.7], fov: 32, fits: 1.86, shift: [0.225, 0.005], tall: { shift: [0, 0.17], back: 1.65 },
     explode: 1, shatter: 1, lift: 0.1, glow: 0.7, board: 1, dof: 0.5, heat: 0.06, halo: 1, program: "console", sky: ["#0d1317", "#07090b"], ink: "light",
   },
   interface: {
-    cam: [3.6, -2.6, 7.4], look: [0, 0, 1.4], fov: 34, shift: [0.19, 0], tall: { shift: [0, 0.2], back: 1.7 },
+    fits: 1.6, cam: [3.6, -2.6, 7.4], look: [0, 0, 1.4], fov: 34, shift: [0.19, 0], tall: { shift: [0, 0.2], back: 1.7 },
     explode: 1, shatter: 1, lift: 0.6, glow: 0, dof: 0.75, shell: 0, board: 0, heat: 0.1, halo: 0.9, program: "voices", sky: ["#0d1317", "#080a0c"], ink: "light",
   },
   infrastructure: {
-    cam: [9.6, -9.6, 6.6], look: [0, 0.1, -2.9], fov: 34, shift: [0.2, -0.07], tall: { shift: [0, 0.2], back: 1.6 },
+    fits: 1.6, cam: [9.6, -9.6, 6.6], look: [0, 0.1, -2.9], fov: 34, shift: [0.2, -0.07], tall: { shift: [0, 0.2], back: 1.6 },
     explode: 1, shatter: 1, lift: 0.1, glow: 0.7, shell: 0, pixels: 0, board: 1, dof: 0.9, heat: 0.24, halo: 1, program: "console", sky: ["#0d1215", "#0a0908"], ink: "light",
   },
 
   bare: {
-    cam: [-9.4, -2.9, 0.1], look: [-3.6, 0.1, -2.75], fov: 34, shift: [0.2, 0], tall: { shift: [0, 0.18], back: 1.6 },
-    explode: 1, shatter: 1, lift: 0.1, glow: 0.7, shell: 0, pixels: 0, board: 1, dof: 1, sun: 0.35, heat: 0.5, halo: 1, program: "console", sky: ["#0d1012", "#1c0f09"], ink: "light",
+    fits: 1.6, cam: [-9.4, -2.9, 0.1], look: [-3.6, 0.1, -2.75], fov: 34, shift: [0.2, 0], tall: { shift: [0, 0.18], back: 1.6 },
+    explode: 1, shatter: 1, lift: 0.1, glow: 0.7, shell: 0, pixels: 0, board: 1, dof: 1, sun: 0.21, heat: 0.5, halo: 1, program: "console", sky: ["#0d1012", "#1c0f09"], ink: "light",
   },
 
-  biometrics: field("biometrics", ["#0c1317", "#07090b"], [-1.9, -3.0, 5.0], [0, 0, 0], { heat: 0.04 }),
+  biometrics: field("biometrics", ["#0c1317", "#07090b"], [1.7, -3.1, 5.3], [0, 0, 0], { heat: 0.04, shift: [0.2, 0] }),
   dubber: field("dubber", ["#0d1113", "#080808"], [2.1, -3.3, 6.3], [0, 0, 0], { heat: 0.34, lift: 0.25, shift: [0.2, 0] }),
   gateway: field("gateway", ["#0e1011", "#0a0807"], [2.5, -3.8, 6.0], [0, 0, 0], { heat: 0.56, lift: 0.27, shift: [0.2, 0] }),
   chromaflow: field("chromaflow", ["#1a1024", "#2b1530"], [3.4, -4.6, 4.7], [0, 0, 0], { heat: 0.5, tint: 1, lift: 0.55, halo: 0.9, shift: [0.2, 0] }),
   phone: field("phone", ["#0d0c0c", "#120a06"], [2.3, -3.2, 6.1], [0, 0, 0], { heat: 0.8, lift: 0.24, shift: [0.2, 0] }),
-  voices: field("voices", ["#0b0a0a", "#160b06"], [0, -6.2, 3.2], [0, 0, 0], { heat: 0.92, shift: [0, -0.24], tall: { shift: [0, -0.3], back: 1.9 }, lift: 0.8 }),
-  shell: field("off", ["#030504", "#020302"], [0, -0.2, 4.2], [0, 0, 0], { on: "#39ff7a", off: "#040705", heat: 1, halo: 0, shift: [0, 0], lift: 0.05, glow: 1, dof: 0 }),
+  voices: field("voices", ["#0b0a0a", "#160b06"], [0, -6.2, 3.2], [0, 0, 0], { heat: 0.92, fits: 0, shift: [0, -0.24], tall: { shift: [0, -0.3], back: 1.9 }, lift: 0.8 }),
+  shell: field("off", ["#030504", "#020302"], [0, -0.2, 4.2], [0, 0, 0], { fits: 0, on: "#39ff7a", off: "#040705", heat: 1, halo: 0, shift: [0, 0], lift: 0.05, glow: 1, dof: 0 }),
 
   lab: {
     cam: [-1.2, -6.1, 1.5], look: [0.5, 0.2, -0.75], up: [0, 0, 1], fov: 34, shift: [0, -0.19], tall: { shift: [0, -0.12], back: 1.7 },

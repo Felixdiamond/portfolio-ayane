@@ -59,6 +59,7 @@ const fill = (s: Stop): Full => ({
   metal: 0,
   dof: 0,
   halo: 0,
+  fits: 0,
   heat: 1,
   tint: 0,
   ...s,
@@ -529,7 +530,8 @@ export class World {
 
     /* Camera */
     const portrait = clamp((1.25 - this.camera.aspect) / 0.6);
-    const back = lerp(1, lerp(s.tall.back, e.tall.back, k), portrait);
+    const room = (f: Full) => Math.max(1, f.fits / this.camera.aspect);
+    const back = lerp(lerp(room(s), room(e), k), lerp(s.tall.back, e.tall.back, k), portrait);
     const { cam, look, up: head } = this.v;
     look.fromArray(s.look).lerp(this.v.t.fromArray(e.look), k);
     cam.fromArray(s.cam).lerp(this.v.t.fromArray(e.cam), k);
@@ -595,7 +597,8 @@ export class World {
     this.board.update(dt, mix("sun") > 0.2, Math.max(explode, 1 - shell), (id) => lerp(up(a.id, id), up(b.id, id), k));
     this.shell.drape(this.shell.panel.position.z, this.board.group.position.z, shell > 0.02 && this.intro > 0.86);
     const lit = ramp(this.intro, 0.72, 1);
-    this.ember.intensity = shell * lit * (24 + Math.sin(time * 1.9) * 2.5 + Math.sin(time * 5.3) * 1.2);
+    // Only while it is shut in: with the case open it shows up as a hot spot on bare glass
+    this.ember.intensity = shell * lit * Math.pow(1 - explode, 2) * (24 + Math.sin(time * 1.9) * 2.5 + Math.sin(time * 5.3) * 1.2);
     this.ember.position.set(Math.sin(time * 0.37) * 3.4, -0.6, this.board.group.position.z + 0.4);
     this.oled.intensity = lit * mix("glow") * shell * 5;
     this.oled.position.z = this.shell.panel.position.z + 1.1;
@@ -692,7 +695,9 @@ export class World {
     const overview = (a.id === "lab" ? 1 - k : 0) + (b.id === "lab" ? k : 0);
     // The disc sits lower than the light that comes from it, so it stays in frame
     const disc = this.v.t.set(cam.x + Math.cos(bearing) * 60, cam.y + Math.sin(bearing) * 60, cam.z - lerp(3.2 + overview * 10.5, 17, portrait)).project(this.camera);
-    u.uSun.value.set((disc.x * 0.5 + 0.5) * this.w * this.dpr, (disc.y * 0.5 + 0.5) * this.h * this.dpr, disc.z < 1 ? sun * (1 - mix("metal")) : 0);
+    // and it never climbs up behind the menu, however short the window is
+    const height = Math.min(disc.y * 0.5 + 0.5, 0.765);
+    u.uSun.value.set((disc.x * 0.5 + 0.5) * this.w * this.dpr, height * this.h * this.dpr, disc.z < 1 ? ramp(sun, 0.45, 1) * (1 - mix("metal")) : 0);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(this.skyB);
     fog.density = sun * 0.05 * (1 - mix("metal"));

@@ -353,7 +353,7 @@ export class Screen {
   private phone(t: number) {
     const { ctx } = this;
     // The phone, lying on its side
-    ctx.globalAlpha = 0.4;
+    ctx.globalAlpha = 0.55;
     ctx.beginPath();
     ctx.roundRect(1, 1, 126, 62, 8);
     ctx.fill();

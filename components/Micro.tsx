@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { emit } from "@/lib/bus";
+import { holdOf } from "@/lib/scroll";
 
 const HEAT = ["#c6eaf7", "#f3e8d2", "#ffcb8d", "#ffa559", "#ff8137", "#ff5c1a"];
 
@@ -40,10 +41,11 @@ export default function Micro() {
           if (el.dataset.on) el.dataset.on = r.top > 0 ? "" : "past";
           continue;
         }
-        const slack = Math.max(0, r.height - h);
-        const from = slack ? h * 0.1 : h * 0.55;
-        const on = r.top < from && r.bottom > h - (slack ? h * 0.12 : 0) - 1;
-        const state = on ? "in" : r.top >= from ? "" : slack ? "past" : "in";
+        const off = r.top + r.height / 2 - h / 2;
+        // Pinned beats: speak as the camera lands, not while it is still on its way
+        const reach = holdOf(el.dataset.stop!, r.height, h) + h * 0.085;
+        const pinned = r.height > h * 1.05 && el.dataset.stop !== "metal";
+        const state = pinned ? (Math.abs(off) <= reach ? "in" : off > 0 ? "" : "past") : r.top < h * 0.55 ? "in" : "";
         if (el.dataset.on !== state) el.dataset.on = state;
       }
       root.style.setProperty("--depth", (scrollY / Math.max(1, root.scrollHeight - h)).toFixed(4));

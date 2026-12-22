@@ -112,7 +112,7 @@ export default function TerminalSession({ children }: { children: ReactNode }) {
   const history = useRef<string[]>([]);
   const cursor = useRef(0);
 
-  /* Scrolling prints the session, row by row */
+  /* It types itself out once someone is there to read it, and hands over the prompt */
   useEffect(() => {
     const host = section.current!;
     const box = log.current!;
@@ -122,32 +122,49 @@ export default function TerminalSession({ children }: { children: ReactNode }) {
     }
     const rows = Array.from(box.querySelectorAll<HTMLElement>("[data-row]"));
     host.dataset.scripted = "true";
-    let shown = -1;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const parent = host.parentElement!;
-      const r = parent.getBoundingClientRect();
-      const p = Math.min(1, Math.max(0, (-r.top + innerHeight * 0.25) / Math.max(1, r.height - innerHeight * 1.45)));
-      const n = Math.round(p * rows.length);
-      if (n === shown) return;
-      shown = n;
-      rows.forEach((row, i) => (row.dataset.on = String(i < n)));
-      host.dataset.done = String(n >= rows.length);
-      const last = rows[Math.max(0, n - 1)];
-      const over = last.offsetTop + last.offsetHeight + 72 - box.clientHeight;
-      box.scrollTo({ top: Math.max(0, over), behavior: "smooth" });
+    let hurry = false;
+    let stopped = false;
+    let wake: () => void = () => {};
+    const pause = (ms: number) =>
+      new Promise<void>((done) => {
+        if (hurry) return done();
+        wake = done;
+        setTimeout(done, ms);
+      });
+    const print = async () => {
+      await pause(260);
+      for (const [i, row] of rows.entries()) {
+        if (stopped) return;
+        row.dataset.on = "true";
+        const over = row.offsetTop + row.offsetHeight + 72 - box.clientHeight;
+        if (over > box.scrollTop) box.scrollTo({ top: over, behavior: hurry ? "auto" : "smooth" });
+        if (row.dataset.row === "cmd") {
+          const n = row.textContent!.length + 2;
+          if (!hurry) row.animate([{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 -1ch 0 0)" }], { duration: n * 19, easing: `steps(${n})` });
+          await pause(n * 19 + 130);
+        } else await pause(rows[i + 1]?.dataset.row === "cmd" ? 230 : 95);
+      }
+      host.dataset.done = "true";
     };
-    const onScroll = () => {
-      if (!frame) frame = requestAnimationFrame(update);
+    // Nobody should have to wait for an animation to use a terminal
+    const skip = () => {
+      hurry = true;
+      wake();
     };
-    update();
-    addEventListener("scroll", onScroll, { passive: true });
-    addEventListener("resize", onScroll);
+    const seen = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return;
+        seen.disconnect();
+        void print();
+        host.addEventListener("pointerdown", skip, { once: true });
+      },
+      { threshold: 0.55 }
+    );
+    seen.observe(host);
     return () => {
-      removeEventListener("scroll", onScroll);
-      removeEventListener("resize", onScroll);
-      cancelAnimationFrame(frame);
+      stopped = true;
+      seen.disconnect();
+      host.removeEventListener("pointerdown", skip);
     };
   }, []);
 

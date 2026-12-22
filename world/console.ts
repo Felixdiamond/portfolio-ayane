@@ -155,16 +155,16 @@ export class Console {
       this.front.add(slot);
     }
 
-    this.hardware(shell, brass);
+    this.hardware(ink, brass);
     this.group.add(this.front, this.back, this.panel, this.ribbon);
   }
 
   /** The unglamorous parts that make it an object: posts, print, a battery, a flex cable. */
-  private hardware(shell: THREE.Material, screw: THREE.Material) {
+  private hardware(standoff: THREE.Material, screw: THREE.Material) {
     for (const [x, y] of [[-5.55, 2.35], [5.55, 2.35], [-5.55, -2.35], [5.55, -2.35], [-3.7, -2.55], [3.7, 2.6]]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 0.42, 28, 1, true).rotateX(Math.PI / 2) as THREE.BufferGeometry, shell);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.23, 0.4, 36).rotateX(Math.PI / 2) as THREE.BufferGeometry, standoff);
       post.position.set(x, y, -0.95);
-      const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.36, 20).rotateX(Math.PI / 2) as THREE.BufferGeometry, screw);
+      const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.42, 24).rotateX(Math.PI / 2) as THREE.BufferGeometry, screw);
       boss.position.copy(post.position);
       this.back.add(post, boss);
     }
@@ -231,7 +231,7 @@ export class Console {
     const ft = new THREE.CanvasTexture(lines);
     ft.colorSpace = THREE.SRGBColorSpace;
     ft.anisotropy = 8;
-    this.ribbon = new THREE.Mesh(strip, new THREE.MeshPhysicalMaterial({ map: ft, metalness: 0.55, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, side: THREE.DoubleSide }));
+    this.ribbon = new THREE.Mesh(strip, new THREE.MeshPhysicalMaterial({ map: ft, metalness: 0.55, roughness: 0.32, clearcoat: 0.7, clearcoatRoughness: 0.2, emissive: "#ff5a1c", emissiveMap: ft, side: THREE.DoubleSide }));
     this.ribbon.frustumCulled = false;
   }
 
@@ -253,6 +253,8 @@ export class Console {
     }
     p.needsUpdate = true;
     this.ribbon.geometry.computeVertexNormals();
+    // It carries more the further it is pulled
+    (this.ribbon.material as THREE.MeshPhysicalMaterial).emissiveIntensity = Math.min(1.5, Math.max(0, gap - 0.9) * 0.55);
   }
 
   private shellMaterial(quality: "high" | "low") {

@@ -13,7 +13,7 @@ export const BOARD_H = 5.4;
 export const VIA = { x: 5.15, y: -1.95, r: 0.36 };
 
 type V2 = [number, number];
-type MatName = "epoxy" | "metal" | "gold" | "copper" | "white" | "sleeve" | "tan" | "green" | "steel" | "soil";
+type MatName = "epoxy" | "metal" | "gold" | "copper" | "white" | "sleeve" | "tan" | "green" | "steel" | "soil" | "lid";
 
 /** Where each part stands. The tour runs left to right. */
 export const PARTS: Record<PartId, V2> = {
@@ -461,7 +461,7 @@ export class Board {
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
     const mats: Record<MatName, THREE.Material> = {
       epoxy: weather(std({ color: "#0c0d0f", roughness: 0.5 }), { bump: 0.24, bumpScale: 170, smudge: 0.12 }),
-      metal: weather(std({ color: "#b4babd", metalness: 1, roughness: 0.4 }), { smudge: 0.24, scratch: 0.4, bump: 0.05, bumpScale: 9 }),
+      metal: weather(std({ color: "#a3a9ac", metalness: 1, roughness: 0.45, envMapIntensity: 0.62 }), { smudge: 0.1, smudgeScale: 1.1, scratch: 0.32, bump: 0.04, bumpScale: 120 }),
       steel: weather(std({ color: "#aab2b6", metalness: 1, roughness: 0.16 }), { smudge: 0.18, scratch: 0.2 }),
       gold: weather(std({ color: "#efae62", metalness: 1, roughness: 0.28 }), { smudge: 0.2 }),
       copper: weather(std({ color: "#e07a3c", metalness: 1, roughness: 0.26 }), { smudge: 0.25, scratch: 0.3 }),
@@ -469,6 +469,8 @@ export class Board {
       sleeve: weather(std({ color: "#191d21", roughness: 0.36 }), { smudge: 0.24, scratch: 0.15 }),
       tan: weather(std({ color: "#7d6048", roughness: 0.5 }), { bump: 0.2, bumpScale: 150 }),
       green: std({}),
+      // Brushed aluminium, not mirror: these sit right under the key light
+      lid: weather(std({ color: "#565b5e", metalness: 0.85, roughness: 0.58, envMapIntensity: 0.5 }), { scratch: 0.2, bump: 0.05, bumpScale: 90 }),
       soil: weather(std({ color: "#1d1411", roughness: 1 }), { bump: 2.6, bumpScale: 34 }),
     };
     const led = (color: string) => new THREE.MeshStandardMaterial({ color: "#2a1a14", roughness: 0.3, emissive: color, emissiveIntensity: 0 });
@@ -752,7 +754,7 @@ export class Board {
       lift.add(this.slug);
       for (let i = 0; i < 3; i++) {
         kit.add("sleeve", cyl(0.2, 0.62, 36), x + 0.62, y - 0.7 + i * 0.46, 0.33);
-        kit.add("metal", cyl(0.185, 0.02, 36), x + 0.62, y - 0.7 + i * 0.46, 0.648);
+        kit.add("lid", cyl(0.185, 0.02, 36), x + 0.62, y - 0.7 + i * 0.46, 0.648);
       }
       kit.build(mats, lift);
     }
@@ -789,7 +791,7 @@ export class Board {
         const dome = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.13, 12, 32).rotateX(Math.PI / 2) as THREE.BufferGeometry, this.dome);
         dome.position.set(x + 0.58, y + 0.5 - i * 0.42, 0.2);
         dome.castShadow = true;
-        const die = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.05, 6, 16).rotateX(Math.PI / 2) as THREE.BufferGeometry, this.leds[id]);
+        const die = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.06, 6, 16).rotateX(Math.PI / 2) as THREE.BufferGeometry, this.leds[id]);
         die.position.copy(dome.position);
         for (const s of [-1, 1]) kit.add("metal", box(0.018, 0.018, 0.2, 0.003), x + 0.58 + s * 0.035, y + 0.5 - i * 0.42, 0.1);
         this.group.add(die, dome);
@@ -813,11 +815,12 @@ export class Board {
         for (const s of [-1, 1]) for (const o of [-0.05, 0.05]) {
           kit.add("metal", box(0.03, 0.05, 0.03, 0.004), x + (turn ? s * 0.08 : o), y + (turn ? o : s * 0.08), 0.02);
         }
-      } else if (k < 0.8) {
+        // Nothing tall in the way of the USB port
+      } else if (k < 0.8 && !(Math.abs(x - PARTS.bridge[0]) < 1.3 && y < 0)) {
         const h = 0.18 + random() * 0.34;
         const rad = 0.085 + random() * 0.05;
         kit.add(random() < 0.7 ? "sleeve" : "epoxy", cyl(rad, h, 24), x, y, h / 2);
-        kit.add("metal", cyl(rad * 0.93, 0.012, 24), x, y, h + 0.004);
+        kit.add("lid", cyl(rad * 0.93, 0.012, 24), x, y, h + 0.004);
       } else if (k < 0.92) {
         kit.add("metal", box(0.24, 0.1, 0.08, 0.035), x, y, 0.045, r);
       } else {

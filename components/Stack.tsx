@@ -10,9 +10,14 @@ export default function Stack() {
       <Beat stop="break" length={1.3} />
       <Beat stop="apart" length={2}>
         <h2 className={styles.statement}>
-          {STATEMENT.map((line, i) => (
-            <span key={line}>
-              <Letters from={i * 13}>{line}</Letters>{" "}
+          {STATEMENT.map((thought, t) => (
+            <span key={thought[0]} className={styles.thought}>
+              {thought.map((line, l) => (
+                <span key={line} className={styles.line}>
+                  {/* Each thought waits for the one before it to land */}
+                  <Letters after={[0, 560, 900, 1420][t] + l * 190}>{line}</Letters>{" "}
+                </span>
+              ))}
             </span>
           ))}
         </h2>
@@ -26,7 +31,7 @@ export default function Stack() {
             <Words>{d.text}</Words>
           </p>
           <p className={styles.tools}>
-            <Words from={14}>{d.tools.join(", ")}</Words>
+            <Words after={460}>{d.tools.join(", ")}</Words>
           </p>
         </Beat>
       ))}

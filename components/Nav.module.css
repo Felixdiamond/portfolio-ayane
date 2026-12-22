@@ -62,6 +62,14 @@
   animation: none;
 }
 
+:global(html:is([data-beat="biometrics"], [data-beat="dubber"], [data-beat="gateway"], [data-beat="chromaflow"], [data-beat="phone"], [data-beat="voices"])) .nav a[data-to="biometrics"],
+:global(html[data-beat="shell"]) .nav a[data-to="shell"],
+:global(html:is([data-beat="lab"], [data-beat="deck"], [data-beat="fan"], [data-beat="plant"], [data-beat="bridge"], [data-beat="coil"], [data-beat="adder"], [data-beat="via"])) .nav a[data-to="lab"],
+:global(html[data-beat="metal"]) .nav a[data-to="metal"] {
+  background-size: 100% 2px;
+  background-position: 0 calc(100% - 0.7rem);
+}
+
 .home {
   font-weight: 700;
 }

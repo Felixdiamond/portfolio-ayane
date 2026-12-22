@@ -4,7 +4,7 @@
   --ink: #e6edee;
   --paper: #0b0d10;
   --ink-soft: color-mix(in oklab, var(--ink) 78%, transparent);
-  --hair: color-mix(in oklab, var(--ink) 26%, transparent);
+  --hair: color-mix(in oklab, var(--ink) 32%, transparent);
   --gutter: clamp(1.25rem, 4vw, 4.5rem);
   --out: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -25,6 +25,8 @@
 }
 
 html {
+  /* 16px up to a laptop, then growing with the screen. In percent, so browser font settings still count */
+  font-size: clamp(100%, 62% + 0.42vw, 150%);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
   background: var(--sky-b);

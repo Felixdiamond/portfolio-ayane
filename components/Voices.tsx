@@ -11,13 +11,13 @@ export default function Voices() {
           {VOICES.map((v, i) => (
             <li key={v.name}>
               <blockquote>
-                <Words from={i * 9}>{v.quote}</Words>
+                <Words after={i * 130}>{v.quote}</Words>
               </blockquote>
               <p className={styles.name}>
-                <Words from={i * 9 + 24}>{v.name}</Words>
+                <Words after={i * 130 + 420}>{v.name}</Words>
               </p>
               <p className={styles.role}>
-                <Words from={i * 9 + 28}>{v.role}</Words>
+                <Words after={i * 130 + 470}>{v.role}</Words>
               </p>
             </li>
           ))}

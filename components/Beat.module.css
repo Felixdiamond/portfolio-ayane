@@ -17,7 +17,8 @@
 }
 
 .text {
-  width: min(100%, 31rem);
+  /* Never more than its share, so small laptops keep the two halves apart */
+  width: min(100%, 31rem, 38vw);
 }
 
 .text :is(a, button, label, input) {

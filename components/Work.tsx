@@ -26,7 +26,7 @@ export default function Work() {
             <Words>{p.text}</Words>
           </p>
           <p className={styles.tools}>
-            <Words from={34}>{p.tools.join(", ")}</Words>
+            <Words after={520}>{p.tools.join(", ")}</Words>
           </p>
           <div className={styles.controls} data-late data-needs-world={p.id === "phone" ? undefined : true}>{CONTROLS[p.id]}</div>
           {p.href ? (

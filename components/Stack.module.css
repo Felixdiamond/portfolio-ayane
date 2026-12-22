@@ -1,12 +1,18 @@
 .statement {
   --wdth: 116%;
-  font-size: clamp(2rem, 3.5vw, 3.7rem);
+  /* Sized so the longest line always fits: the breaks are written, not found */
+  font-size: min(8.3vw, clamp(1.85rem, 3.05vw, 3.4rem));
   line-height: 1.04;
+  text-wrap: nowrap;
 }
 
-.statement > span {
+.thought,
+.line {
   display: block;
-  margin-bottom: 0.42em;
+}
+
+.thought + .thought {
+  margin-top: 0.46em;
 }
 
 .title {
