@@ -215,7 +215,8 @@ export function runBoot(s: BootData, offset: (path: V2[], d: number) => V2[], sc
   const frame = (now: number) => {
     if (stop) return;
     requestAnimationFrame(frame);
-    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+    // While the driver builds shaders, frames come late. Late is bad enough, so at least it is never slow too
+    const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
     last = now;
     if (canvas.clientWidth !== w || canvas.clientHeight !== h) fit();
 

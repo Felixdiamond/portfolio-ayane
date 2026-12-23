@@ -1,40 +1,19 @@
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import type { PartId } from "@/lib/bus";
+import type { PadState, PartId } from "@/lib/bus";
 import { makeCanvas, type Ctx } from "./canvas";
-import { clamp, damp, lerp, rng, smooth } from "./math";
+import { Kit, box, cyl, inside, print, type Mats } from "./kit";
+import { clamp, damp, rng, smooth } from "./math";
+import { Adder } from "./parts/adder";
+import { Bridge } from "./parts/bridge";
+import { Coil } from "./parts/coil";
+import { Deck, chip } from "./parts/deck";
+import { Fan } from "./parts/fan";
+import { Plant } from "./parts/plant";
+import type { Part, Site } from "./parts/site";
 import { BOARD_H, BOARD_W, KEEPOUT, LABELS, PARTS, TRACE, VIA, lanesOf, offset, routeBoard, type V2 } from "./route";
 import { CENTRE } from "./boot";
-import { weather } from "./surface";
+import { weather, type Copper } from "./surface";
 import { roundedShape } from "./console";
-
-type MatName = "epoxy" | "metal" | "gold" | "copper" | "white" | "sleeve" | "tan" | "green" | "steel" | "soil" | "lid";
-
-class Kit {
-  private parts = new Map<MatName, THREE.BufferGeometry[]>();
-
-  add(mat: MatName, geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rot?: [number, number, number]) {
-    const g = geo.index ? geo.toNonIndexed() : geo.clone();
-    for (const name of Object.keys(g.attributes)) if (name !== "position" && name !== "normal") g.deleteAttribute(name);
-    if (rot) g.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(...rot)));
-    g.translate(x, y, z);
-    if (!this.parts.has(mat)) this.parts.set(mat, []);
-    this.parts.get(mat)!.push(g);
-    return this;
-  }
-
-  build(materials: Record<MatName, THREE.Material>, into: THREE.Object3D) {
-    this.parts.forEach((list, name) => {
-      const mesh = new THREE.Mesh(mergeGeometries(list), materials[name]);
-      mesh.castShadow = mesh.receiveShadow = true;
-      into.add(mesh);
-    });
-  }
-}
-
-const box = (w: number, h: number, d: number, r = 0.02) => new RoundedBoxGeometry(w, h, d, 2, Math.min(r, w / 2.01, h / 2.01, d / 2.01));
-const cyl = (r: number, h: number, seg = 28) => new THREE.CylinderGeometry(r, r, h, seg).rotateX(Math.PI / 2) as THREE.BufferGeometry;
 
 /* ---------------------------------------------------------------- routing */
 
@@ -142,39 +121,6 @@ function paintMask(buried: V2[][], bare: V2[][], spots: V2[], width: number) {
   return { map: wrap(c, true), height: wrap(h, false) };
 }
 
-/** What the phone shows: a gamepad it has just been told it is holding. */
-function phoneFace() {
-  const c = makeCanvas(190, 390);
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#07090b";
-  ctx.fillRect(0, 0, 190, 390);
-  ctx.fillStyle = ctx.strokeStyle = "#ffb27a";
-  ctx.lineWidth = 5;
-  ctx.lineJoin = "round";
-  ctx.beginPath();
-  ctx.roundRect(28, 128, 134, 84, 38);
-  ctx.stroke();
-  ctx.fillRect(56, 164, 30, 9);
-  ctx.fillRect(66.5, 153.5, 9, 30);
-  for (const [x, y] of [[124, 157], [138, 171], [110, 171], [124, 185]]) {
-    ctx.beginPath();
-    ctx.arc(x, y, 5.5, 0, 7);
-    ctx.fill();
-  }
-  ctx.textAlign = "center";
-  ctx.font = "600 17px Archivo, sans-serif";
-  ctx.fillText("Pad connected", 95, 250);
-  ctx.globalAlpha = 0.55;
-  ctx.font = "500 14px Archivo, sans-serif";
-  ctx.fillText("Bluetooth", 95, 272);
-  ctx.font = "600 13px Archivo, sans-serif";
-  ctx.fillText("20:26", 95, 30);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
 /* -------------------------------------------------------------- contacts */
 
 /** Where a part meets the board, light does not get in. Soft pools, drawn once. */
@@ -213,28 +159,20 @@ function contacts(list: [number, number, number, number, number][]) {
 
 function silkscreen(labels: { text: string; x: number; y: number; size: number; color?: string; z?: number }[]) {
   const group = new THREE.Group();
+  const ruler = makeCanvas(8, 8).getContext("2d")!;
+  const px = 96;
+  const font = `700 ${px}px "JetBrains Mono", monospace`;
+  ruler.font = font;
   for (const l of labels) {
-    const c = makeCanvas(8, 8);
-    const px = 96;
-    const ctx = c.getContext("2d")!;
-    const font = `700 ${px}px "JetBrains Mono", monospace`;
-    ctx.font = font;
-    c.width = Math.ceil(ctx.measureText(l.text).width) + 8;
-    c.height = px * 1.2;
-    ctx.font = font;
-    ctx.fillStyle = l.color ?? "#f3f7ee";
-    ctx.textBaseline = "middle";
-    ctx.fillText(l.text, 4, c.height / 2);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    const h = l.size;
-    const mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry((h * c.width) / c.height, h),
-      new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })
-    );
+    const w = Math.ceil(ruler.measureText(l.text).width) + 8;
+    const h = Math.floor(px * 1.2);
+    const mesh = print((l.size * w) / h, w, h, (ctx) => {
+      ctx.font = font;
+      ctx.fillStyle = l.color ?? "#f3f7ee";
+      ctx.textBaseline = "middle";
+      ctx.fillText(l.text, 4, h / 2);
+    });
     mesh.position.set(l.x, l.y, l.z ?? 0.012);
-    mesh.receiveShadow = true;
     group.add(mesh);
   }
   return group;
@@ -245,58 +183,27 @@ function silkscreen(labels: { text: string; x: number; y: number; size: number; 
 export class Board {
   readonly group = new THREE.Group();
   readonly targets: THREE.Mesh[] = [];
-  private traceUniforms = {
-    uTime: { value: 0 },
-    uPower: { value: 0.25 },
-    /** 1 while the copper glows evenly, as the loading screen drew it. */
-    uCharge: { value: 0 },
-    /** The first current: x, y, how far it has got, how strong. */
-    uSurge: { value: new THREE.Vector4(CENTRE.x, CENTRE.y, 0, 0) },
-  };
-  /** Tall parts ride their own lifts: up when the camera is there, down inside the board when it is not. */
+  private current: Copper = { uTime: { value: 0 }, uPower: { value: 0.25 }, uCharge: { value: 0 }, uSurge: { value: new THREE.Vector4(CENTRE.x, CENTRE.y, 0, 0) } };
+  /** Everything built here rides its own lift: up when the camera is there, down inside the board when it is not. */
   private lifts = {} as Record<PartId, THREE.Group>;
   private raised = {} as Record<PartId, number>;
   private grown = 0;
-  private fan = new THREE.Group();
-  private fanSpeed = 0;
-  private fanOn = false;
-  private stem: THREE.Group[] = [];
-  private leaves: { node: THREE.Group; rest: number; side: number }[] = [];
-  private thirst = 0.75;
-  private thirstTarget = 0.75;
-  private leafMaterial = weather(new THREE.MeshPhysicalMaterial({ color: "#6bbf4a", roughness: 0.5, side: THREE.DoubleSide, clearcoat: 0.25, sheen: 0.4 }), {
-    bump: 0.5,
-    bumpScale: 26,
-    smudge: 0.2,
-    extra: (s) => {
-      // Midrib and side veins, straight from the leaf's own shape
-      s.fragmentShader = s.fragmentShader.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-        float rib = smoothstep(0.014, 0.004, abs(vWear.x));
-        float side = smoothstep(0.16, 0.02, abs(fract((vWear.y - abs(vWear.x) * 0.9) * 11.0) - 0.5) * 2.0) * smoothstep(0.004, 0.03, abs(vWear.x));
-        diffuseColor.rgb *= 0.82 + 0.3 * wFbm(vWear * 14.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.7 + 0.02, max(rib, side * 0.45));`
-      );
-    },
-  });
-  private rings: THREE.Mesh[] = [];
-  private ringAt = -10;
-
-  private slug!: THREE.Mesh;
-  private slugAt = -10;
-  private coilGlow = new THREE.MeshStandardMaterial({ color: "#d9773a", metalness: 1, roughness: 0.3, emissive: "#ff7a2a", emissiveIntensity: 0 });
-  private leds: Record<"sum" | "carry" | "power", THREE.MeshStandardMaterial>;
-  private dome = new THREE.MeshPhysicalMaterial({ color: "#ffb48a", transparent: true, opacity: 0.32, roughness: 0.06, envMapIntensity: 2, depthWrite: false });
-  private phoneScreen = new THREE.MeshPhysicalMaterial({ color: "#050607", roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.04, emissive: "#ffffff", emissiveMap: phoneFace(), emissiveIntensity: 0.5 });
-  private levers: THREE.Mesh[] = [];
-  private bits = [true, false, true];
+  private parts: Record<PartId, Part>;
+  private deck: Deck;
+  private bridge: Bridge;
+  private plant: Plant;
+  private fan: Fan;
+  readonly coil: Coil;
+  readonly adder: Adder;
+  private power = weather(new THREE.MeshStandardMaterial({ color: "#2a1a14", roughness: 0.3, emissive: "#ff8a3d", emissiveIntensity: 6 }));
+  /** Where news from the bench goes. */
+  tell: Site["tell"] = () => {};
   private time = 0;
   moving = false;
 
   constructor(quality: "high" | "low") {
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(o);
-    const mats: Record<MatName, THREE.Material> = {
+    const mats: Mats = {
       epoxy: weather(std({ color: "#0c0d0f", roughness: 0.5 }), { bump: 0.24, bumpScale: 170, smudge: 0.12 }),
       metal: weather(std({ color: "#a3a9ac", metalness: 1, roughness: 0.45, envMapIntensity: 0.62 }), { smudge: 0.1, smudgeScale: 1.1, scratch: 0.32, bump: 0.04, bumpScale: 120 }),
       steel: weather(std({ color: "#aab2b6", metalness: 1, roughness: 0.16 }), { smudge: 0.18, scratch: 0.2 }),
@@ -309,9 +216,9 @@ export class Board {
       // Brushed aluminium, not mirror: these sit right under the key light
       lid: weather(std({ color: "#565b5e", metalness: 0.85, roughness: 0.58, envMapIntensity: 0.5 }), { scratch: 0.2, bump: 0.05, bumpScale: 90 }),
       soil: weather(std({ color: "#1d1411", roughness: 1 }), { bump: 2.6, bumpScale: 34 }),
+      paint: weather(std({ roughness: 0.48 }), { tint: true, bump: 0.1, bumpScale: 110, smudge: 0.16 }),
+      gloss: weather(std({ roughness: 0.16 }), { tint: true, smudge: 0.14, scratch: 0.12 }),
     };
-    const led = (color: string) => new THREE.MeshStandardMaterial({ color: "#2a1a14", roughness: 0.3, emissive: color, emissiveIntensity: 0 });
-    this.leds = { sum: led("#ff7a35"), carry: led("#ff7a35"), power: led("#ff8a3d") };
 
     /* Laminate */
     const outline = roundedShape(BOARD_W, BOARD_H, 1.1) as THREE.Shape;
@@ -347,303 +254,80 @@ export class Board {
     ring(VIA.x, VIA.y, VIA.r, VIA.r + 0.17, 0.007, traces);
     const tg = new THREE.BufferGeometry();
     tg.setAttribute("position", new THREE.Float32BufferAttribute(traces.pos, 3));
-    tg.setAttribute("aLen", new THREE.Float32BufferAttribute(traces.len, 2));
+    tg.setAttribute("aRun", new THREE.Float32BufferAttribute(traces.len, 2));
     const up = new Float32Array(traces.pos.length);
     for (let i = 2; i < up.length; i += 3) up[i] = 1;
     tg.setAttribute("normal", new THREE.BufferAttribute(up, 3));
-    const heat = (s: THREE.WebGLProgramParametersWithUniforms) => {
-      Object.assign(s.uniforms, this.traceUniforms);
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aLen; varying vec2 vLen;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLen = aLen;");
-      s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec2 vLen; uniform float uTime; uniform float uPower; uniform float uCharge; uniform vec4 uSurge;")
-        .replace(
-          "#include <emissivemap_fragment>",
-          `#include <emissivemap_fragment>
-          if (vLen.y >= 0.0) {
-            float p = fract(vLen.x * 0.16 - uTime * (0.16 + fract(vLen.y * 7.3) * 0.16) + vLen.y * 9.0);
-            float head = smoothstep(0.86, 0.995, p) * smoothstep(1.0, 0.995, p);
-            float tail = smoothstep(0.35, 0.99, p) * step(p, 0.99);
-            totalEmissiveRadiance += vec3(1.0, 0.34, 0.09) * (head * 9.0 + tail * tail * 0.9 + 0.05) * uPower * (1.0 - uCharge);
-          }
-          if (uCharge > 0.0) totalEmissiveRadiance += vec3(1.18, 0.268, 0.066) * (0.5 + 0.5 * fract(vLen.y * 13.7)) * uCharge;
-          if (uSurge.w > 0.0) {
-            float gap = distance(vWear.xy, uSurge.xy) - uSurge.z;
-            totalEmissiveRadiance += vec3(1.0, 0.62, 0.34) * exp(-gap * gap * (gap > 0.0 ? 40.0 : 1.6)) * uSurge.w * 7.0;
-          }`
-        );
-    };
-    const copper = weather(std({ color: "#e88245", metalness: 1, roughness: 0.3 }), { smudge: 0.3, extra: heat });
+    const copper = weather(std({ color: "#e88245", metalness: 1, roughness: 0.3 }), { smudge: 0.3, live: this.current });
     const traceMesh = new THREE.Mesh(tg, copper);
     traceMesh.receiveShadow = true;
     this.group.add(traceMesh);
 
     /* The plated hole: a copper tunnel */
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(VIA.r - 0.004, VIA.r - 0.004, 0.17, 96, 1, true).rotateX(Math.PI / 2), mats.copper);
-    (barrel.material as THREE.Material).side = THREE.DoubleSide;
+    const barrel = new THREE.Mesh(inside(new THREE.CylinderGeometry(VIA.r - 0.004, VIA.r - 0.004, 0.17, 96, 1, true).rotateX(Math.PI / 2)), mats.copper);
     barrel.position.set(VIA.x, VIA.y, -0.078);
     this.group.add(barrel);
 
     const kit = new Kit();
-    for (const id of Object.keys(PARTS) as PartId[]) {
-      this.lifts[id] = new THREE.Group();
+    const fine = quality === "high";
+    const ghost = new THREE.MeshBasicMaterial({ visible: false });
+    const site = (id: PartId): Site => {
+      const lift = new THREE.Group();
+      const root = new THREE.Group();
+      root.position.set(PARTS[id][0], PARTS[id][1], 0);
+      lift.add(root);
+      this.lifts[id] = lift;
       this.raised[id] = 1;
-      this.group.add(this.lifts[id]);
-    }
-    this.buildParts(kit, mats);
+      this.group.add(lift);
+      return {
+        root,
+        mats,
+        fine,
+        tell: (name, payload) => this.tell(name, payload),
+        target: (o, data) => {
+          const mesh = o as THREE.Mesh;
+          mesh.material = ghost;
+          Object.assign(mesh.userData, { part: id }, data);
+          this.targets.push(mesh);
+        },
+      };
+    };
+    this.parts = {
+      deck: (this.deck = new Deck(site("deck"))),
+      fan: (this.fan = new Fan(site("fan"))),
+      plant: (this.plant = new Plant(site("plant"))),
+      bridge: (this.bridge = new Bridge(site("bridge"))),
+      coil: (this.coil = new Coil(site("coil"))),
+      adder: (this.adder = new Adder(site("adder"))),
+    };
+    kit.within([PARTS.deck[0], PARTS.deck[1], 0], [0, 0, 0], () => chip(kit));
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), this.power);
+    lamp.position.set(PARTS.deck[0] + 0.78, PARTS.deck[1] - 0.6, 0.06);
+    this.group.add(lamp);
     this.buildFiller(kit, spots);
     kit.build(mats, this.group);
-    this.group.add(contacts([
-      ...spots.map(([x, y]) => [x, y, 0.18, 0.13, 0.25] as [number, number, number, number, number]),
-      [PARTS.deck[0], PARTS.deck[1], 1.16, 1.66, 0.7],
-      [PARTS.adder[0] - 0.12, PARTS.adder[1] + 0.18, 0.95, 1.25, 0.7],
-      [PARTS.adder[0] - 0.16, PARTS.adder[1] - 0.66, 0.85, 0.34, 0.5],
-    ]));
-
+    this.group.add(contacts([...spots.map(([x, y]) => [x, y, 0.18, 0.13, 0.25] as [number, number, number, number, number]), [PARTS.deck[0], PARTS.deck[1], 1.16, 1.66, 0.7]]));
     this.group.add(
-      silkscreen(LABELS)
+      silkscreen([
+        ...LABELS,
+        { text: "ESP32-S3", x: PARTS.deck[0], y: PARTS.deck[1] - 0.06, size: 0.17, color: "#1a1d1f", z: 0.238 },
+        { text: "240MHz  8MB", x: PARTS.deck[0], y: PARTS.deck[1] - 0.3, size: 0.09, color: "#2a2e30", z: 0.238 },
+      ])
     );
-
-    const ghost = new THREE.MeshBasicMaterial({ visible: false });
-    for (const [id, at] of Object.entries(PARTS) as [PartId, V2][]) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.6, 1.3), ghost);
-      m.position.set(at[0], at[1], 0.6);
+    /* Tap anywhere on a part, unless something finer is in the way. These sit well behind what they cover */
+    for (const [id, w, d, h] of [["deck", 1.8, 0.3, 1.3], ["fan", 1.2, 0.3, 1.5], ["plant", 1.2, 0.4, 1.9], ["coil", 2.3, 0.3, 1.4]] as [PartId, number, number, number][]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), ghost);
+      m.position.set(0, id === "deck" ? 1.3 : 0.1, h / 2);
       m.userData.part = id;
-      this.group.add(m);
+      this.lifts[id].children[0].add(m);
       this.targets.push(m);
-    }
-    this.updateAdder();
-  }
-
-  private buildParts(low: Kit, mats: Record<MatName, THREE.Material>) {
-    /* U1: the ESP32 module that runs the console you are inside */
-    {
-      const kit = low;
-      const [x, y] = PARTS.deck;
-      kit.add("epoxy", box(1.12, 1.62, 0.06), x, y, 0.04);
-      kit.add("metal", box(0.98, 1.08, 0.17, 0.03), x, y - 0.18, 0.15);
-      for (let i = 0; i < 14; i++) for (const s of [-1, 1]) kit.add("gold", box(0.09, 0.062, 0.075, 0.01), x + s * 0.55, y + 0.3 - i * 0.082, 0.04);
-      // Meander antenna
-      let px = -0.42;
-      for (let i = 0; i < 6; i++) {
-        kit.add("gold", box(0.026, 0.24, 0.012, 0.004), x + px, y + 0.6, 0.075);
-        if (i < 5) kit.add("gold", box(0.15, 0.026, 0.012, 0.004), x + px + 0.07, y + (i % 2 ? 0.48 : 0.72), 0.075);
-        px += 0.14;
-      }
-      this.group.add(silkscreen([
-        { text: "ESP32-S3", x, y: y - 0.06, size: 0.17, color: "#1a1d1f", z: 0.238 },
-        { text: "240MHz  8MB", x, y: y - 0.3, size: 0.09, color: "#2a2e30", z: 0.238 },
-      ]));
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), this.leds.power);
-      lamp.position.set(x + 0.78, y - 0.6, 0.06);
-      this.leds.power.emissiveIntensity = 6;
-      this.group.add(lamp);
-    }
-
-    /* U2: microphone, and the fan it commands */
-    {
-      const kit = new Kit();
-      const lift = this.lifts.fan;
-      const [x, y] = PARTS.fan;
-      kit.add("metal", cyl(0.13, 0.1), x - 0.55, y - 0.42, 0.06);
-      kit.add("epoxy", cyl(0.03, 0.02, 16), x - 0.55, y - 0.42, 0.115);
-      const frame = roundedShape(1.16, 1.16, 0.12) as THREE.Shape;
-      frame.holes.push(new THREE.Path().absarc(0, 0, 0.52, 0, Math.PI * 2, true));
-      const housing = new THREE.ExtrudeGeometry(frame, { depth: 0.24, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.015, bevelSegments: 2, curveSegments: 36 });
-      kit.add("white", housing, x, y + 0.22, 0.66, [Math.PI / 2, 0, 0]);
-      kit.add("epoxy", box(1.26, 0.36, 0.08), x, y + 0.1, 0.04);
-      for (const a of [0, 1, 2]) {
-        const t = (a / 3) * Math.PI * 2 + 0.5;
-        kit.add("white", box(0.06, 0.03, 0.5, 0.01), x + Math.sin(t) * 0.27, y + 0.2, 0.66 + Math.cos(t) * 0.27, [0, t, 0]);
-      }
-      const hub = new THREE.Mesh(cyl(0.17, 0.18).rotateX(Math.PI / 2) as THREE.BufferGeometry, mats.epoxy);
-      hub.castShadow = true;
-      this.fan.add(hub);
-      const bladeShape = new THREE.Shape();
-      bladeShape.moveTo(-0.05, 0.12);
-      bladeShape.bezierCurveTo(-0.2, 0.28, -0.16, 0.44, 0.02, 0.49);
-      bladeShape.bezierCurveTo(0.14, 0.48, 0.16, 0.42, 0.13, 0.36);
-      bladeShape.bezierCurveTo(0.08, 0.28, 0.06, 0.2, 0.07, 0.12);
-      const bladeMat = weather(new THREE.MeshStandardMaterial({ color: "#d8743a", metalness: 1, roughness: 0.3, side: THREE.DoubleSide }), { smudge: 0.25, scratch: 0.2 });
-      const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.012, bevelEnabled: false, curveSegments: 10 });
-      for (let i = 0; i < 7; i++) {
-        const pivot = new THREE.Group();
-        const blade = new THREE.Mesh(bladeGeo, bladeMat);
-        blade.rotation.x = Math.PI / 2;
-        blade.rotation.y = 0;
-        blade.castShadow = true;
-        pivot.add(blade);
-        pivot.rotation.y = (i / 7) * Math.PI * 2;
-        this.fan.add(pivot);
-      }
-      this.fan.position.set(x, y + 0.02, 0.66);
-      lift.add(this.fan);
-      kit.build(mats, lift);
-    }
-
-    /* U3: a seedling, and the probe that speaks for it */
-    {
-      const kit = new Kit();
-      const lift = this.lifts.plant;
-      const [x, y] = PARTS.plant;
-      kit.add("white", new THREE.LatheGeometry([[0.24, 0], [0.33, 0.34], [0.36, 0.36], [0.36, 0.42], [0.3, 0.42]].map(([r, h]) => new THREE.Vector2(r, h)), 40).rotateX(Math.PI / 2), x, y, 0.01);
-      kit.add("soil", cyl(0.31, 0.06), x, y, 0.36);
-      const fork = new THREE.Shape();
-      fork.moveTo(-0.09, 0.62); fork.lineTo(0.09, 0.62); fork.lineTo(0.09, 0.06); fork.lineTo(0.06, 0); fork.lineTo(0.03, 0.06); fork.lineTo(0.03, 0.4);
-      fork.lineTo(-0.03, 0.4); fork.lineTo(-0.03, 0.06); fork.lineTo(-0.06, 0); fork.lineTo(-0.09, 0.06);
-      kit.add("gold", new THREE.ExtrudeGeometry(fork, { depth: 0.025, bevelEnabled: false }), x + 0.17, y - 0.06, 0.3, [Math.PI / 2, 0.12, 0]);
-      kit.add("epoxy", box(0.2, 0.05, 0.16), x + 0.25, y - 0.075, 0.94, [0, 0.12, 0]);
-
-      const stemMat = new THREE.MeshPhysicalMaterial({ color: "#7cc356", roughness: 0.5 });
-      let parent: THREE.Object3D = lift;
-      const leafShape = new THREE.Shape();
-      leafShape.moveTo(0, 0);
-      leafShape.bezierCurveTo(0.17, 0.08, 0.2, 0.3, 0, 0.5);
-      leafShape.bezierCurveTo(-0.2, 0.3, -0.17, 0.08, 0, 0);
-      const leafGeo = new THREE.ShapeGeometry(leafShape, 14);
-      const p = leafGeo.attributes.position;
-      for (let i = 0; i < p.count; i++) p.setZ(i, Math.abs(p.getX(i)) * 0.45 - Math.pow(p.getY(i), 2) * 0.28);
-      leafGeo.computeVertexNormals();
-      for (let i = 0; i < 5; i++) {
-        const seg = new THREE.Group();
-        if (i === 0) seg.position.set(x - 0.03, y, 0.36);
-        else seg.position.z = 0.17;
-        const tube = new THREE.Mesh(cyl(0.028 - i * 0.003, 0.19, 12), stemMat);
-        tube.position.z = 0.09;
-        tube.castShadow = true;
-        seg.add(tube);
-        parent.add(seg);
-        parent = seg;
-        this.stem.push(seg);
-        if (i > 0) {
-          for (const side of i === 4 ? [0, 1, 2] : [0, 1]) {
-            const turn = new THREE.Group();
-            turn.position.z = 0.16;
-            turn.rotation.z = i * 1.7 + side * (i === 4 ? 2.09 : Math.PI);
-            const node = new THREE.Group();
-            const leaf = new THREE.Mesh(leafGeo, this.leafMaterial);
-            leaf.scale.setScalar(0.72 + (4 - i) * 0.12);
-            leaf.castShadow = leaf.receiveShadow = true;
-            node.add(leaf);
-            turn.add(node);
-            seg.add(turn);
-            this.leaves.push({ node, rest: i === 4 ? 0.95 : 0.5, side });
-          }
-        }
-      }
-      kit.build(mats, lift);
-    }
-
-    /* U4: USB in, Bluetooth out */
-    {
-      const kit = new Kit();
-      const lift = this.lifts.bridge;
-      const [x, y] = PARTS.bridge;
-      const s = roundedShape(0.72, 0.36, 0.03) as THREE.Shape;
-      s.holes.push(roundedShape(0.66, 0.3, 0.02, new THREE.Path()) as THREE.Path);
-      kit.add("metal", new THREE.ExtrudeGeometry(s, { depth: 0.86, bevelEnabled: false }), x - 0.32, y + 0.36, 0.24, [Math.PI / 2, 0, 0]);
-      kit.add("epoxy", box(0.58, 0.6, 0.1), x - 0.32, y + 0.04, 0.3);
-      for (let i = 0; i < 4; i++) kit.add("gold", box(0.06, 0.44, 0.012, 0.004), x - 0.53 + i * 0.14, y - 0.04, 0.243);
-      kit.add("epoxy", box(0.42, 0.42, 0.09), x + 0.36, y - 0.3, 0.05);
-      for (let i = 0; i < 6; i++) for (const k of [-1, 1]) {
-        kit.add("metal", box(0.07, 0.032, 0.03, 0.006), x + 0.36 + k * 0.23, y - 0.46 + i * 0.064, 0.02);
-      }
-      // The phone that never had a USB-A port
-      kit.add("epoxy", box(0.44, 0.06, 0.86, 0.028), x + 0.42, y + 0.44, 0.5, [-0.16, 0, 0]);
-      kit.add("steel", box(0.5, 0.26, 0.06), x + 0.42, y + 0.42, 0.04);
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.38, 0.78), this.phoneScreen);
-      glass.rotation.x = Math.PI / 2 - 0.16;
-      glass.position.set(x + 0.42, y + 0.405, 0.503);
-      lift.add(glass);
-      for (let i = 0; i < 3; i++) {
-        const wave = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.01, 8, 56), new THREE.MeshBasicMaterial({ color: "#9fe0ff", transparent: true, opacity: 0, depthWrite: false }));
-        wave.position.set(x + 0.36, y - 0.3, 0.16);
-        this.rings.push(wave);
-        this.group.add(wave);
-      }
-      kit.build(mats, lift);
-    }
-
-    /* U5: four coils and a steel slug, aimed at the horizon */
-    {
-      const kit = new Kit();
-      const lift = this.lifts.coil;
-      const [x, y] = PARTS.coil;
-      class Helix extends THREE.Curve<THREE.Vector3> {
-        constructor() {
-          super();
-        }
-        getPoint(t: number, o = new THREE.Vector3()) {
-          const a = t * Math.PI * 2 * 9;
-          return o.set(Math.cos(a) * 0.23, (t - 0.5) * 0.4, Math.sin(a) * 0.23);
-        }
-      }
-      const wire = new THREE.TubeGeometry(new Helix(), 260, 0.0225, 8);
-      const coils: THREE.BufferGeometry[] = [];
-      for (let i = 0; i < 4; i++) coils.push(wire.clone().translate(x, y - 0.84 + i * 0.56, 0.36));
-      const mesh = new THREE.Mesh(mergeGeometries(coils), this.coilGlow);
-      mesh.castShadow = mesh.receiveShadow = true;
-      lift.add(mesh);
-      for (let i = 0; i < 5; i++) kit.add("white", box(0.6, 0.07, 0.5, 0.03), x, y - 1.12 + i * 0.56, 0.27);
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.15, 0.15, 2.5, 32, 1, true),
-        new THREE.MeshPhysicalMaterial({ color: "#dff6ff", transparent: true, opacity: 0.22, roughness: 0.05, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false })
-      );
-      barrel.position.set(x, y, 0.36);
-      lift.add(barrel);
-      this.slug = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.2, 8, 20), mats.steel);
-      this.slug.castShadow = true;
-      this.slug.position.set(x, y - 1.05, 0.36);
-      lift.add(this.slug);
-      for (let i = 0; i < 3; i++) {
-        kit.add("sleeve", cyl(0.2, 0.62, 36), x + 0.62, y - 0.7 + i * 0.46, 0.33);
-        kit.add("lid", cyl(0.185, 0.02, 36), x + 0.62, y - 0.7 + i * 0.46, 0.648);
-      }
-      kit.build(mats, lift);
-    }
-
-    /* U6: a full adder out of bare gates */
-    {
-      const kit = low;
-      const [x, y] = PARTS.adder;
-      for (let i = 0; i < 3; i++) {
-        const cy = y + 0.62 - i * 0.44;
-        kit.add("epoxy", box(0.92, 0.28, 0.17, 0.02), x - 0.12, cy, 0.17);
-        kit.add("steel", cyl(0.018, 0.004, 20), x - 0.52, cy - 0.08, 0.256);
-        kit.add("sleeve", cyl(0.04, 0.006, 24), x - 0.57, cy, 0.254);
-        for (let p = 0; p < 7; p++) for (const s of [-1, 1]) {
-          kit.add("metal", box(0.035, 0.03, 0.17, 0.004), x - 0.48 + p * 0.12, cy + s * 0.165, 0.085);
-        }
-      }
-      this.group.add(silkscreen([
-        { text: "74HC86  XOR", x: x - 0.12, y: y + 0.62, size: 0.1, color: "#d6dbd8", z: 0.258 },
-        { text: "74HC08  AND", x: x - 0.12, y: y + 0.18, size: 0.1, color: "#d6dbd8", z: 0.258 },
-        { text: "74HC32  OR", x: x - 0.12, y: y - 0.26, size: 0.1, color: "#d6dbd8", z: 0.258 },
-      ]));
-      const leverMat = new THREE.MeshPhysicalMaterial({ color: "#f5f2ea", roughness: 0.4, clearcoat: 0.4 });
-      for (let i = 0; i < 3; i++) {
-        kit.add("sleeve", box(0.2, 0.3, 0.2, 0.02), x - 0.46 + i * 0.3, y - 0.66, 0.11);
-        const lever = new THREE.Mesh(box(0.09, 0.1, 0.12, 0.02), leverMat);
-        lever.position.set(x - 0.46 + i * 0.3, y - 0.66, 0.26);
-        lever.castShadow = true;
-        this.group.add(lever);
-        this.levers.push(lever);
-      }
-      (["sum", "carry"] as const).forEach((id, i) => {
-        // A clear dome, and the die burning inside it
-        const dome = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.13, 12, 32).rotateX(Math.PI / 2) as THREE.BufferGeometry, this.dome);
-        dome.position.set(x + 0.58, y + 0.5 - i * 0.42, 0.2);
-        dome.castShadow = true;
-        const die = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.06, 6, 16).rotateX(Math.PI / 2) as THREE.BufferGeometry, this.leds[id]);
-        die.position.copy(dome.position);
-        for (const s of [-1, 1]) kit.add("metal", box(0.018, 0.018, 0.2, 0.003), x + 0.58 + s * 0.035, y + 0.5 - i * 0.42, 0.1);
-        this.group.add(die, dome);
-      });
     }
   }
 
   /** The rest of the city: passives, cans, crystals and headers. */
   private buildFiller(kit: Kit, spots: V2[]) {
     const random = rng(77);
+    const busy = (x: number, y: number) => Object.values(PARTS).some(([px, py]) => Math.abs(x - px) < 1.15 && Math.abs(y - py) < 1.8);
     for (const [x, y] of spots) {
       const k = random();
       const turn = random() < 0.5 ? 0 : Math.PI / 2;
@@ -657,15 +341,15 @@ export class Board {
         for (const s of [-1, 1]) for (const o of [-0.05, 0.05]) {
           kit.add("metal", box(0.03, 0.05, 0.03, 0.004), x + (turn ? s * 0.08 : o), y + (turn ? o : s * 0.08), 0.02);
         }
-        // Nothing tall in the way of the USB port
-      } else if (k < 0.8 && !(Math.abs(x - PARTS.bridge[0]) < 1.3 && y < 0)) {
+        // Nothing tall where something has to stand
+      } else if (k < 0.8 && !busy(x, y)) {
         const h = 0.18 + random() * 0.34;
         const rad = 0.085 + random() * 0.05;
         kit.add(random() < 0.7 ? "sleeve" : "epoxy", cyl(rad, h, 24), x, y, h / 2);
         kit.add("lid", cyl(rad * 0.93, 0.012, 24), x, y, h + 0.004);
-      } else if (k < 0.92) {
+      } else if (k < 0.92 || busy(x, y)) {
         kit.add("metal", box(0.24, 0.1, 0.08, 0.035), x, y, 0.045, r);
-      } else {
+      } else if (!busy(x, y)) {
         for (let i = -1; i <= 1; i++) {
           kit.add("epoxy", box(0.09, 0.09, 0.09, 0.006), x + across(i * 0.095)[0], y + across(i * 0.095)[1], 0.05);
           kit.add("gold", box(0.024, 0.024, 0.3, 0.003), x + across(i * 0.095)[0], y + across(i * 0.095)[1], 0.17);
@@ -677,123 +361,63 @@ export class Board {
   /* --------------------------------------------------------- interaction */
 
   trigger(id: PartId, value?: number | boolean) {
-    switch (id) {
-      case "fan":
-        this.fanOn = typeof value === "boolean" ? value : !this.fanOn;
-        break;
-      case "plant":
-        this.thirstTarget = typeof value === "number" ? 1 - value : this.thirstTarget > 0.4 ? 0 : 0.95;
-        break;
-      case "bridge":
-        this.ringAt = this.time;
-        break;
-      case "coil":
-        if (this.time - this.slugAt > 2.4) this.slugAt = this.time;
-        break;
-      case "adder":
-        if (typeof value === "number") {
-          this.bits = [Boolean(value & 1), Boolean(value & 2), Boolean(value & 4)];
-          this.updateAdder();
-        }
-        break;
-      case "deck":
-        this.traceUniforms.uPower.value = 2.6;
-        break;
-    }
+    this.parts[id].trigger(value);
+    if (id === "deck") this.current.uPower.value = 1.6;
+    this.moving = true;
+  }
+
+  pad(state: PadState) {
+    this.bridge.input(state);
   }
 
   /** Before the power comes on, and as it does. */
   wake(charge: number, wave: number, surge: number) {
-    this.traceUniforms.uCharge.value = charge;
-    this.traceUniforms.uSurge.value.z = wave;
-    this.traceUniforms.uSurge.value.w = surge;
-    this.leds.power.emissiveIntensity = 6 * (1 - charge);
-    if (charge > 0) this.leds.sum.emissiveIntensity = this.leds.carry.emissiveIntensity = 0;
-    else if (this.dark) this.updateAdder();
-    this.dark = charge > 0;
+    this.current.uCharge.value = charge;
+    this.current.uSurge.value.set(CENTRE.x, CENTRE.y, wave, surge);
+    this.power.emissiveIntensity = 6 * (1 - charge);
   }
 
-  private dark = false;
-
-  private updateAdder() {
-    const n = this.bits.filter(Boolean).length;
-    this.leds.sum.emissiveIntensity = n % 2 ? 9 : 0;
-    this.leds.carry.emissiveIntensity = n >= 2 ? 9 : 0;
-    this.moving = true;
-  }
-
-  update(dt: number, awake: boolean, room: number, focus: (id: PartId) => number) {
-    this.time += dt;
-    const grown = 0.32 + 0.68 * room;
+  /** `sees` says whether a ball around this point on the board is in the picture. */
+  update(dt: number, awake: boolean, room: number, focus: (id: PartId) => number, sees: (x: number, y: number, r: number) => boolean) {
+    // Nothing is left standing in a closed console: it would only be drawn twice, behind smoked glass. They come up as it opens
+    const grown = (0.32 + 0.68 * room) * smooth(clamp(room / 0.12));
     if (Math.abs(grown - this.grown) > 1e-4) this.moving = true;
     this.grown = grown;
     for (const id of Object.keys(this.lifts) as PartId[]) {
       const up = focus(id);
       if (Math.abs(up - this.raised[id]) > 1e-4) this.moving = true;
       this.raised[id] = up;
-      this.lifts[id].scale.z = grown;
-      this.lifts[id].position.z = (1 - up) * -1.45;
-      this.lifts[id].visible = up > 0.01;
+      this.lifts[id].scale.z = Math.max(grown, 1e-3);
+      this.lifts[id].position.z = (1 - up) * -2.3;
+      this.lifts[id].visible = up > 0.01 && grown > 0.004;
     }
-    this.traceUniforms.uTime.value += dt;
-    const base = awake ? 0.85 : 1.15;
-    this.traceUniforms.uPower.value = damp(this.traceUniforms.uPower.value, base, 1.6, dt);
+    this.current.uTime.value += dt;
+    this.current.uPower.value = damp(this.current.uPower.value, awake ? 0.85 : 1.15, 1.6, dt);
     if (!awake) return;
-
-    this.fanSpeed = damp(this.fanSpeed, this.fanOn ? 19 : 0, this.fanOn ? 1.3 : 0.7, dt);
-    this.fan.rotation.y += this.fanSpeed * dt;
-
-    const before = this.thirst;
-    this.thirst = damp(this.thirst, this.thirstTarget, 1.5, dt);
-    const breeze = Math.sin(this.time * 1.3) * 0.012 + this.fanSpeed * 0.0016 * (1 + Math.sin(this.time * 17) * 0.4);
-    this.stem.forEach((s, i) => {
-      s.rotation.y = breeze + this.thirst * (0.09 + i * 0.11);
-      s.rotation.x = Math.sin(i * 2.1) * 0.05 + this.thirst * 0.05;
-    });
-    for (const l of this.leaves) {
-      l.node.rotation.x = l.rest * (1 - this.thirst) - this.thirst * 1.15 + Math.sin(this.time * 1.7 + l.side * 2) * 0.025;
+    this.time += dt;
+    this.plant.breeze(clamp(this.fan.speed / 24) * this.raised.fan);
+    for (const id of Object.keys(this.parts) as PartId[]) {
+      // Nobody waves at an empty room. One that has gone down still gets to put its things away
+      if (this.raised[id] > 0.02 && !sees(PARTS[id][0], PARTS[id][1], 2)) continue;
+      if (this.parts[id].update(dt, this.time, this.raised[id])) this.moving = true;
     }
-    this.leafMaterial.color.setRGB(lerp(0.045, 0.26, this.thirst), lerp(0.24, 0.22, this.thirst), lerp(0.05, 0.05, this.thirst));
-
-    const ringAge = this.time - this.ringAt;
-    this.rings.forEach((r, i) => {
-      const t = clamp((ringAge - i * 0.22) / 1.3);
-      r.scale.setScalar(0.4 + t * 3.4);
-      r.position.z = 0.16 + t * 0.5;
-      (r.material as THREE.MeshBasicMaterial).opacity = t > 0 && t < 1 ? (1 - t) * 0.9 : 0;
-    });
-    const got = clamp((ringAge - 0.35) * 6) * (1 - clamp((ringAge - 1.4) * 2));
-    this.phoneScreen.emissiveIntensity = 0.55 + got * 3.2;
-
-    const s = this.time - this.slugAt;
-    const [, y] = PARTS.coil;
-    if (s < 2.4) {
-      // Each coil adds the same push, so speed climbs with the square root of distance
-      const charge = clamp(s / 0.45);
-      const run = Math.max(0, s - 0.45);
-      this.slug.position.y = y - 1.05 + run * run * 26;
-      this.slug.position.z = 0.36 + Math.max(0, run - 0.3) * 1.6;
-      this.slug.visible = this.slug.position.y < 40;
-      this.coilGlow.emissiveIntensity = run > 0 ? Math.max(0, 0.95 - run * 2.4) : smooth(charge) * 0.45;
-    } else {
-      this.slug.visible = true;
-      this.slug.position.z = 0.36;
-      this.slug.position.y = damp(this.slug.position.y > y ? y - 1.6 : this.slug.position.y, y - 1.05, 6, dt);
-      this.coilGlow.emissiveIntensity = 0;
+    if (this.deck.surge >= 0) {
+      // A new connection, felt by the whole board
+      const t = this.deck.surge / 1.7;
+      this.current.uSurge.value.set(PARTS.deck[0], PARTS.deck[1], t * 11, (1 - t) * 0.55);
     }
-    this.levers.forEach((l, i) => {
-      l.position.y = damp(l.position.y, PARTS.adder[1] - 0.66 + (this.bits[i] ? 0.07 : -0.07), 18, dt);
-    });
-    this.moving = this.fanSpeed > 0.05 || Math.abs(before - this.thirst) > 1e-4 || s < 3.4 || this.moving;
+  }
+
+  get phonePlaying() {
+    return this.bridge.playing;
   }
 
   get fanRate() {
-    return this.fanSpeed;
+    return this.fan.speed;
   }
 
   /** How hard the camera should shake right now. */
   get recoil() {
-    const run = this.time - this.slugAt - 0.45;
-    return run > 0 && run < 0.7 ? Math.exp(-run * 7) : 0;
+    return this.coil.recoil;
   }
 }

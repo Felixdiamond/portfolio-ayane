@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { Button } from "@/lib/bus";
 import { makeCanvas } from "./canvas";
+import { film } from "./kit";
 import type { Arrival } from "./arrival";
 import { damp } from "./math";
 import { weather } from "./surface";
@@ -38,6 +39,33 @@ const KEYS: { id: Button; at: [number, number] }[] = [
   { id: "b", at: [4.45, -0.25] },
 ];
 
+/**
+ * What shows through the shell. three's own version reads the scene 24 times
+ * per pixel, to smooth glass much rougher than this, and works out how much
+ * the slab swallows from scratch each time, though it is equally thick
+ * everywhere. One read per colour, and one sum.
+ */
+const clear = (() => {
+  const all = THREE.ShaderChunk.transmission_pars_fragment;
+  const at = all.indexOf("vec4 transmittedLight;");
+  const lens = /* glsl */ `
+    float deep = thickness * length( modelMatrix[ 0 ].xyz );
+    float lod = log2( transmissionSamplerSize.x ) * applyIorToRoughness( roughness, ior );
+    float halfSpread = ( ior - 1.0 ) * 0.025 * dispersion;
+    vec3 iors = vec3( ior - halfSpread, ior, ior + halfSpread );
+    vec3 through;
+    for ( int i = 0; i < 3; i ++ ) {
+      vec4 out4 = projMatrix * ( viewMatrix * vec4( position + refract( - v, n, 1.0 / iors[ i ] ) * deep, 1.0 ) );
+      through[ i ] = textureLod( transmissionSamplerMap, out4.xy / out4.w * 0.5 + 0.5, lod )[ i ];
+    }
+    through *= diffuseColor * pow( attenuationColor, vec3( deep / attenuationDistance ) );
+    return vec4( ( 1.0 - EnvironmentBRDF( n, v, specularColor, specularF90, roughness ) ) * through, 1.0 );
+  }
+#endif
+`;
+  return all.slice(0, at) + lens;
+})();
+
 /** A handheld you can see into. Shell, buttons and screws; no logic lives here. */
 export class Console {
   readonly group = new THREE.Group();
@@ -66,20 +94,23 @@ export class Console {
       face.holes.push(roundedShape(0.09, 0.85, 0.045, new THREE.Path(), 4.5 + i * 0.27, -1.95) as THREE.Path);
     }
     const faceGeo = new THREE.ExtrudeGeometry(face, { depth: 0.1, bevelEnabled: true, bevelThickness: 0.09, bevelSize: 0.09, bevelOffset: -0.09, bevelSegments: 5, curveSegments: 28 });
-    this.front.add(new THREE.Mesh(faceGeo, shell));
+    const lid = new THREE.Mesh(faceGeo, shell);
 
     /* Side wall: one continuous translucent rim */
     const rim = roundedShape(BODY_W, BODY_H, BODY_R) as THREE.Shape;
     rim.holes.push(roundedShape(BODY_W - 0.34, BODY_H - 0.34, BODY_R - 0.17, new THREE.Path()) as THREE.Path);
     const rimGeo = new THREE.ExtrudeGeometry(rim, { depth: 0.68, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelOffset: -0.05, bevelSegments: 3, curveSegments: 28 });
     rimGeo.translate(0, 0, -0.78);
-    this.front.add(new THREE.Mesh(rimGeo, shell));
+    const wall = new THREE.Mesh(rimGeo, shell);
+    this.front.add(lid, wall);
 
     /* Back half */
     const backShape = roundedShape(BODY_W, BODY_H, BODY_R) as THREE.Shape;
     const backGeo = new THREE.ExtrudeGeometry(backShape, { depth: 0.32, bevelEnabled: true, bevelThickness: 0.16, bevelSize: 0.16, bevelOffset: -0.16, bevelSegments: 5, curveSegments: 28 });
     backGeo.translate(0, 0, -1.36);
     this.back.add(new THREE.Mesh(backGeo, shell));
+    // Nearest first. What a pane covers is then skipped, rather than worked out in full and painted over
+    if (quality === "high") [lid.renderOrder, wall.renderOrder] = [-2, -1];
 
     /* Buttons */
     const ink = this.solid("#15181a", 0.5);
@@ -187,7 +218,7 @@ export class Console {
       map.anisotropy = 8;
       const mesh = new THREE.Mesh(
         new THREE.PlaneGeometry((size * c.width) / c.height, size),
-        new THREE.MeshStandardMaterial({ map, color: "#dfe9eb", transparent: true, opacity: 0.85, roughness: 0.7, depthWrite: false })
+        film({ map, color: "#dfe9eb", opacity: 0.85, roughness: 0.7 })
       );
       mesh.position.set(x, y, 0.196);
       mesh.rotation.z = turn;
@@ -216,7 +247,7 @@ export class Console {
     l.fillText("or ask it to work weekends", 16, 188);
     const lt = new THREE.CanvasTexture(label);
     lt.anisotropy = 8;
-    const sticker = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 1.3), new THREE.MeshStandardMaterial({ map: lt, transparent: true, roughness: 0.7, depthWrite: false }));
+    const sticker = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 1.3), film({ map: lt, roughness: 0.7 }));
     sticker.position.set(-0.4, -0.35, 0.134);
     pack.add(cell, tape, sticker);
     pack.position.set(0.6, 0, -0.98);
@@ -298,6 +329,10 @@ export class Console {
           vec3 rimC = mix(vec3(1.0, 0.42, 0.16), vec3(0.62, 0.86, 0.95), smoothstep(-3.0, 1.2, vWear.y));
           totalEmissiveRadiance += rimC * rimF * 0.55;`
         );
+        s.fragmentShader = s.fragmentShader
+          .replace("#include <transmission_pars_fragment>", clear)
+          // Whatever falls on clear glass goes through it, so there is no use working out how it would scatter
+          .replace("#include <lights_fragment_maps>", THREE.ShaderChunk.lights_fragment_maps.replace("iblIrradiance += getIBLIrradiance( geometryNormal );", ""));
       },
     });
     this.shellMaterials.push(m);

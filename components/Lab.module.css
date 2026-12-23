@@ -105,6 +105,137 @@
   border-radius: 50%;
 }
 
+/* The four buttons, where they are on the pad */
+.pad {
+  display: flex;
+  gap: 1.4rem;
+  align-items: center;
+}
+
+.face {
+  --key: 3rem;
+  display: grid;
+  flex: none;
+  grid-template: repeat(3, calc(var(--key) * 0.76)) / repeat(3, calc(var(--key) * 0.76));
+  place-items: center;
+  width: calc(var(--key) * 2.52);
+  height: calc(var(--key) * 2.52);
+  place-content: center;
+}
+
+.key {
+  --lit: #8fd07f;
+  display: grid;
+  place-items: center;
+  width: var(--key);
+  height: var(--key);
+  font-size: 1.1rem;
+  font-weight: 760;
+  color: var(--lit);
+  background: radial-gradient(circle at 50% 28%, #3a2f2a, #17120f 72%);
+  border-radius: 50%;
+  box-shadow: inset 0 1px 1px rgb(255 236 214 / 0.34), inset 0 -3px 5px rgb(0 0 0 / 0.5), 0 4px 0 #0c0806, 0 7px 14px rgb(0 0 0 / 0.4);
+  transition: transform 0.18s cubic-bezier(0.3, 1.6, 0.5, 1), box-shadow 0.18s;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.key[data-key="Y"] {
+  --lit: #ffcb52;
+  grid-area: 1 / 2;
+}
+
+.key[data-key="X"] {
+  --lit: #82bcff;
+  grid-area: 2 / 1;
+}
+
+.key[data-key="B"] {
+  --lit: #ff8a72;
+  grid-area: 2 / 3;
+}
+
+.key[data-key="A"] {
+  grid-area: 3 / 2;
+}
+
+.key[data-down] {
+  color: #17120f;
+  background: var(--lit);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.35), 0 1px 0 #0c0806, 0 0 26px color-mix(in oklab, var(--lit) 60%, transparent);
+  transform: translateY(3px);
+  transition-duration: 0.04s;
+}
+
+.hint {
+  display: block;
+  max-width: 17rem;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+/* Only worth saying where there is somewhere to plug it */
+.plug {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .plug {
+    display: inline;
+  }
+}
+
+.charge {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.9rem 1.1rem;
+  align-items: center;
+  max-width: 24rem;
+}
+
+.charge .button {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.charge .hint {
+  grid-column: 1 / -1;
+  max-width: 22rem;
+}
+
+/* The number shakes a little when it is nearly full, because so would you */
+.volts {
+  position: relative;
+  padding-bottom: 0.45rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+
+.volts b {
+  font-size: 1.7rem;
+  font-weight: 760;
+}
+
+.volts::before,
+.volts::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  content: "";
+  background: currentColor;
+  border-radius: 3px;
+  opacity: 0.28;
+}
+
+.volts::after {
+  background: linear-gradient(90deg, #ffcb8d, #ff5c1a);
+  opacity: 1;
+  transform: scaleX(var(--charge));
+  transform-origin: 0 50%;
+}
+
 .adder {
   display: flex;
   flex-wrap: wrap;
@@ -151,5 +282,9 @@
   .kind,
   .controls {
     margin-top: 0.8rem;
+  }
+
+  .pad {
+    gap: 1rem;
   }
 }

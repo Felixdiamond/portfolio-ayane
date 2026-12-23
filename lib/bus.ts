@@ -19,6 +19,12 @@ type Events = {
   palette: string[];
   /** Something on the board was triggered from its caption. */
   part: { id: PartId; value?: number | boolean };
+  /** What the thumbs are doing on the wired pad, from the page, the 3D model or a real one. */
+  pad: PadState;
+  /** The coil gun's capacitors, in volts. */
+  volts: number;
+  /** Its switch closing, and the slug leaving `long` seconds later. Power is 0 to 1. */
+  shot: { kind: "switch" | "out"; power: number; long: number };
   /** In or out of the game. */
   play: boolean;
   game: GameEvent;
@@ -37,6 +43,8 @@ type Events = {
 };
 
 export type Button = "up" | "down" | "left" | "right" | "a" | "b";
+/** Bits of `held` are in the order browsers number a standard gamepad. Sticks run -1 to 1, up is negative. */
+export type PadState = { held: number; x: number; y: number; rx: number; ry: number };
 export type PartId = "deck" | "fan" | "plant" | "bridge" | "coil" | "adder";
 
 type Handler<K extends keyof Events> = (payload: Events[K]) => void;

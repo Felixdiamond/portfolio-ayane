@@ -1,15 +1,15 @@
 import { PARTS } from "@/data";
 import Beat from "./Beat";
 import { Letters, Words } from "./Type";
-import { Adder, Trigger, Water } from "./LabControls";
+import { Adder, Charge, Pad, Trigger, Water } from "./LabControls";
 import styles from "./Lab.module.css";
 
 const CONTROLS = {
-  deck: <Trigger part="deck">Wake the board</Trigger>,
+  deck: <Trigger part="deck">Route it</Trigger>,
   fan: <Trigger part="fan" toggle={["Say “fan on”", "Say “fan off”"]} />,
   plant: <Water />,
-  bridge: <Trigger part="bridge">Press a button</Trigger>,
-  coil: <Trigger part="coil">Fire</Trigger>,
+  bridge: <Pad />,
+  coil: <Charge />,
   adder: <Adder />,
 };
 

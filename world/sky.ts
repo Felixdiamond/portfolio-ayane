@@ -13,6 +13,8 @@ export const skyGlsl = /* glsl */ `
   vec3 skyAt(vec2 frag) { return pre(mix(uSkyB, uSkyA, frag.y / uRes.y)); }
 `;
 
+const TALL = 256;
+
 export class Sky {
   readonly mesh: THREE.Mesh;
   readonly uniforms = {
@@ -24,21 +26,29 @@ export class Sky {
     uLampA: { value: new THREE.Color() },
     uLampB: { value: new THREE.Color() },
     uTime: { value: 0 },
+    tSmoke: { value: null as THREE.Texture | null },
   };
+  private smoke = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
+  private stage = new THREE.Scene();
+  private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
   constructor() {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    this.mesh = new THREE.Mesh(
-      g,
-      new THREE.ShaderMaterial({
-        uniforms: this.uniforms,
-        depthTest: false,
-        depthWrite: false,
-        vertexShader: "void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }",
-        fragmentShader: /* glsl */ `
-          ${skyGlsl}
-          uniform vec3 uSun; // xy in pixels, z = strength
+    const cover = (fragmentShader: string, depthTest: boolean) => {
+      const mesh = new THREE.Mesh(
+        g,
+        new THREE.ShaderMaterial({ uniforms: this.uniforms, depthTest, depthWrite: false, vertexShader: "varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 1.0, 1.0); }", fragmentShader })
+      );
+      mesh.frustumCulled = false;
+      return mesh;
+    };
+    this.uniforms.tSmoke.value = this.smoke.texture;
+    this.stage.add(
+      cover(
+        /* glsl */ `
+          varying vec2 vUv;
+          uniform vec2 uRes;
           uniform float uHalo, uTime;
           uniform vec3 uLampA, uLampB;
           float h2(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -49,18 +59,31 @@ export class Sky {
           }
           float smoke(vec2 p) { float a = 0.0, s = 0.5; for (int i = 0; i < 5; i++) { a += n2(p) * s; p = p * 2.05 + vec2(3.7, 1.9); s *= 0.5; } return a; }
           void main() {
+            // Cold light through slow smoke, from above and behind
+            vec2 wide = vec2(uRes.x / uRes.y, 1.0);
+            vec2 q = (vUv - vec2(0.43, 0.66)) * wide;
+            float drift = smoke(q * 1.5 + vec2(uTime * 0.018, -uTime * 0.012) + smoke(q * 2.2 - uTime * 0.02) * 1.1);
+            float lamp = exp(-dot(q * vec2(0.85, 1.25), q * vec2(0.85, 1.25)) * 3.1);
+            float wisps = smoothstep(0.28, 0.95, drift);
+            vec3 c = uLampA * lamp * (0.22 + wisps * 1.25);
+            c += uLampA * 0.14 * wisps;
+            vec2 w = (vUv - vec2(0.8, 0.02)) * wide;
+            c += uLampB * exp(-dot(w, w) * 4.6) * (0.1 + wisps * 0.95) * 0.8;
+            gl_FragColor = vec4(c * uHalo, 1.0);
+          }`,
+        false
+      )
+    );
+    this.mesh = cover(
+      /* glsl */ `
+          varying vec2 vUv;
+          ${skyGlsl}
+          uniform sampler2D tSmoke;
+          uniform vec3 uSun; // xy in pixels, z = strength
+          uniform float uHalo;
+          void main() {
             vec3 c = skyAt(gl_FragCoord.xy);
-            if (uHalo > 0.0) {
-              // Cold light through slow smoke, from above and behind
-              vec2 q = (gl_FragCoord.xy - uRes * vec2(0.43, 0.66)) / uRes.y;
-              float drift = smoke(q * 1.5 + vec2(uTime * 0.018, -uTime * 0.012) + smoke(q * 2.2 - uTime * 0.02) * 1.1);
-              float lamp = exp(-dot(q * vec2(0.85, 1.25), q * vec2(0.85, 1.25)) * 3.1);
-              float wisps = smoothstep(0.28, 0.95, drift);
-              c += uLampA * lamp * (0.22 + wisps * 1.25) * uHalo;
-              c += uLampA * 0.14 * wisps * uHalo;
-              vec2 w = (gl_FragCoord.xy - uRes * vec2(0.8, 0.02)) / uRes.y;
-              c += uLampB * exp(-dot(w, w) * 4.6) * (0.1 + wisps * 0.95) * uHalo * 0.8;
-            }
+            if (uHalo > 0.0) c += texture2D(tSmoke, vUv).rgb;
             if (uSun.z > 0.0) {
               float d = length(gl_FragCoord.xy - uSun.xy) / uRes.y;
               float disc = smoothstep(0.092, 0.089, d);
@@ -72,9 +95,23 @@ export class Sky {
             }
             gl_FragColor = vec4(c, 1.0);
           }`,
-      })
+      true
     );
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -1000;
+    // After everything solid, so what is hidden is never drawn
+    this.mesh.renderOrder = 1000;
+  }
+
+  /** Smoke has no edges. Drawn small and stretched, nobody can tell, and it costs a thirtieth. */
+  prepare(renderer: THREE.WebGLRenderer, anyway = false) {
+    if (this.uniforms.uHalo.value <= 0 && !anyway) return;
+    const { x, y } = this.uniforms.uRes.value;
+    this.smoke.setSize(Math.round((TALL * x) / y), TALL);
+    renderer.setRenderTarget(this.smoke);
+    renderer.render(this.stage, this.camera);
+  }
+
+  compile(renderer: THREE.WebGLRenderer) {
+    renderer.setRenderTarget(this.smoke);
+    return renderer.compileAsync(this.stage, this.camera);
   }
 }

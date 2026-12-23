@@ -14,10 +14,12 @@ export class Lens {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private quad: THREE.Mesh;
+  private format: { type: THREE.TextureDataType; format?: THREE.PixelFormat } = { type: THREE.HalfFloatType };
   private main: THREE.WebGLRenderTarget;
   private chain: THREE.WebGLRenderTarget[] = [];
   private soft: THREE.WebGLRenderTarget | null = null;
   private softer: THREE.WebGLRenderTarget | null = null;
+  private gather;
   private settle;
   private down;
   private upsample;
@@ -34,7 +36,16 @@ export class Lens {
     this.quad = new THREE.Mesh(g);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
-    this.main = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples });
+    // Four bytes a pixel rather than eight, and just as bright. With several samples each, that is most of the traffic
+    if (renderer.extensions.has("EXT_color_buffer_float")) this.format = { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat };
+    this.main = new THREE.WebGLRenderTarget(1, 1, { ...this.format, samples });
+    // three draws what shows through glass into a buffer of its own. Unless it matches ours, the driver builds every pipeline twice
+    const bind = renderer.setRenderTarget.bind(renderer);
+    renderer.setRenderTarget = (target, ...rest) => {
+      const t = target?.texture as THREE.Texture | undefined;
+      if (t?.generateMipmaps && t.type === THREE.HalfFloatType) Object.assign(t, this.format);
+      bind(target, ...rest);
+    };
     if (quality === "high") this.main.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
 
     this.down = pass(
@@ -73,56 +84,61 @@ export class Lens {
     this.upsample.blending = THREE.AdditiveBlending;
     this.upsample.transparent = true;
 
-    const coc = /* glsl */ `
-      uniform sampler2D tDepth; uniform float uNear, uFar, uFocus, uStrength;
-      float coc(vec2 uv) {
-        float z = texture2D(tDepth, uv).r;
+    // Colour, and next to it how far out of focus it is, so that everything after this reads one small picture
+    this.gather = pass(
+      /* glsl */ `
+      varying vec2 vUv; uniform sampler2D tMap, tDepth; uniform float uNear, uFar, uFocus, uStrength;
+      void main() {
+        float z = texture2D(tDepth, vUv).r;
         float d = uNear * uFar / (uFar - z * (uFar - uNear));
         float c = (d - uFocus) / d;
-        return clamp((abs(c) - 0.05) * sign(c) * uStrength, -1.0, 1.0);
-      }`;
+        gl_FragColor = vec4(min(texture2D(tMap, vUv).rgb, vec3(2.6)), clamp((abs(c) - 0.05) * sign(c) * uStrength, -1.0, 1.0));
+      }`,
+      { tMap: { value: null }, tDepth: { value: null }, uNear: { value: 0 }, uFar: { value: 0 }, uFocus: { value: 1 }, uStrength: { value: 2.1 } }
+    );
     this.bokeh = pass(
       /* glsl */ `
       varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uTexel; uniform float uRadius;
-      ${coc}
       void main() {
-        float here = coc(vUv);
-        vec3 sum = min(texture2D(tMap, vUv).rgb, vec3(2.6));
+        vec4 mid = texture2D(tMap, vUv);
+        float here = mid.a;
+        vec3 sum = mid.rgb;
         float total = 1.0;
         float wide = abs(here);
         // A different rotation per pixel turns banding into grain, which the next pass melts away
         float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-        for (int i = 1; i < 32; i++) {
-          float r = sqrt((float(i) - 0.5) / 32.0);
+        for (int i = 1; i < TAPS; i++) {
+          float r = sqrt((float(i) - 0.5) / float(TAPS));
           float a = float(i) * 2.399963 + turn;
-          vec2 uv = vUv + vec2(cos(a), sin(a)) * r * uRadius * uTexel;
-          float there = coc(uv);
+          vec4 s = texture2D(tMap, vUv + vec2(cos(a), sin(a)) * r * uRadius * uTexel);
+          float there = s.a;
           // A sample may only spread as far as its own blur reaches
           float w = smoothstep(r - 0.12, r + 0.12, there < here ? abs(there) : min(abs(there), abs(here) * 1.6));
-          vec3 c = min(texture2D(tMap, uv).rgb, vec3(2.6));
-          w *= 1.0 + dot(c, vec3(0.3)) * 0.6;
-          sum += c * w;
+          w *= 1.0 + dot(s.rgb, vec3(0.3)) * 0.6;
+          sum += s.rgb * w;
           total += w;
           wide = max(wide, abs(there) * w);
         }
         gl_FragColor = vec4(sum / total, clamp(wide, 0.0, 1.0));
-      }`,
-      { tMap: { value: null }, tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 14 }, uNear: { value: 0 }, uFar: { value: 0 }, uFocus: { value: 1 }, uStrength: { value: 0 } }
+      }`.replaceAll("TAPS", "22"),
+      { tMap: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 14 } }
     );
 
     this.settle = pass(
       /* glsl */ `
       varying vec2 vUv; uniform sampler2D tMap; uniform vec2 uTexel;
       void main() {
-        vec4 sum = vec4(0.0);
-        float total = 0.0;
-        for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) {
-          vec4 s = texture2D(tMap, vUv + vec2(x, y) * uTexel);
-          float w = exp(-float(x * x + y * y) * 0.28) * (0.08 + s.a);
+        vec4 near = texture2D(tMap, vUv);
+        float total = 0.08 + near.a;
+        vec4 sum = near * total;
+        // Between two pixels the hardware averages them for nothing, so eight reads cover five by five
+        for (int i = 0; i < 8; i++) {
+          vec2 o = i < 4 ? vec2(i < 2 ? -1.4 : 1.4, i % 2 == 0 ? -1.4 : 1.4) : i < 6 ? vec2(i == 4 ? -1.4 : 1.4, 0.0) : vec2(0.0, i == 6 ? -1.4 : 1.4);
+          vec4 s = texture2D(tMap, vUv + o * uTexel);
+          float w = (i < 4 ? 1.25 : 1.6) * (0.08 + s.a);
           sum += s * w;
           total += w;
         }
-        vec4 near = texture2D(tMap, vUv);
         gl_FragColor = mix(near, sum / total, smoothstep(0.02, 0.4, sum.a / total));
       }`,
       { tMap: { value: null }, uTexel: { value: new THREE.Vector2() } }
@@ -168,7 +184,7 @@ export class Lens {
     this.chain.forEach((t) => t.dispose());
     this.chain = Array.from({ length: LEVELS }, (_, i) => {
       const s = 2 ** (i + 1);
-      return new THREE.WebGLRenderTarget(Math.max(2, Math.round(w / s)), Math.max(2, Math.round(h / s)), { type: THREE.HalfFloatType, depthBuffer: false });
+      return new THREE.WebGLRenderTarget(Math.max(2, Math.round(w / s)), Math.max(2, Math.round(h / s)), { ...this.format, depthBuffer: false });
     });
     this.soft?.dispose();
     this.softer?.dispose();
@@ -185,7 +201,7 @@ export class Lens {
     const { renderer } = this;
     renderer.setRenderTarget(this.main);
     const jobs = [renderer.compileAsync(scene, camera)];
-    for (const m of [this.down, this.upsample, this.bokeh, this.settle]) {
+    for (const m of [this.down, this.upsample, this.gather, this.bokeh, this.settle]) {
       this.quad.material = m;
       jobs.push(renderer.compileAsync(this.scene, this.camera));
     }
@@ -193,6 +209,14 @@ export class Lens {
     this.quad.material = this.grade;
     jobs.push(renderer.compileAsync(this.scene, this.camera));
     await Promise.all(jobs);
+  }
+
+  /** Each pass once, on its own, for the driver to get ready. */
+  passes() {
+    const { chain, soft, softer } = this;
+    const list: [THREE.ShaderMaterial, THREE.WebGLRenderTarget | null][] = [[this.down, chain[1]], [this.upsample, chain[0]], [this.grade, null]];
+    if (soft && softer) list.push([this.gather, soft], [this.bokeh, softer], [this.settle, soft]);
+    return list.map(([material, to]) => () => this.draw(material, to));
   }
 
   private draw(material: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {
@@ -225,15 +249,17 @@ export class Lens {
 
     const useSoft = this.soft && this.focus.strength > 0.01;
     if (useSoft) {
+      const f = this.gather.uniforms;
+      f.tMap.value = main.texture;
+      f.tDepth.value = main.depthTexture;
+      f.uNear.value = camera.near;
+      f.uFar.value = camera.far;
+      f.uFocus.value = this.focus.distance;
+      this.draw(this.gather, this.soft);
       const u = this.bokeh.uniforms;
-      u.tMap.value = main.texture;
-      u.tDepth.value = main.depthTexture;
+      u.tMap.value = this.soft!.texture;
       u.uTexel.value.set(1 / this.soft!.width, 1 / this.soft!.height);
       u.uRadius.value = this.soft!.height * 0.021;
-      u.uNear.value = camera.near;
-      u.uFar.value = camera.far;
-      u.uFocus.value = this.focus.distance;
-      u.uStrength.value = 2.1;
       this.draw(this.bokeh, this.softer);
       this.settle.uniforms.tMap.value = this.softer!.texture;
       this.settle.uniforms.uTexel.value.copy(u.uTexel.value);

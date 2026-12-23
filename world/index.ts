@@ -1,7 +1,8 @@
 import * as THREE from "three";
+import { Pace } from "./pace";
 import { ARRIVAL, CLAP, arrival } from "./arrival";
 import { CENTRE, bootScale } from "./boot";
-import { on, type Button, type PartId } from "@/lib/bus";
+import { on, type Button, type PadState, type PartId } from "@/lib/bus";
 import { holdOf } from "@/lib/scroll";
 import { Board } from "./board";
 import { Console } from "./console";
@@ -22,6 +23,7 @@ import { bindWear } from "./surface";
 
 const BOARD_Z = -0.75;
 const PETAL = new THREE.Color("#ff9d5c");
+const FILL = new THREE.Color("#9fc6dc");
 const IS_PART = (id: string) => id in PARTS;
 /** In the overview everything stands; on the tour, only the part you came to see. */
 const up = (beat: string, part: string) => (IS_PART(beat) ? Number(beat === part) : 1);
@@ -119,6 +121,8 @@ export async function createWorld(init: Init, post: Post) {
   // Chrome and Safari only say who they are when asked this way; Firefox would rather you did not
   if (name === "WebKit WebGL") name = String(gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
   if (/swiftshader|llvmpipe|software|basic render/i.test(name)) throw new Error("no GPU here");
+  // Graphics built into an ordinary laptop chip share its memory, and every extra sample goes through it. Apple's and phones' do not
+  renderer.capabilities.samples = /intel|iris|uhd|radeon\(tm\) graphics/i.test(name) && !/\barc\b/i.test(name) ? 2 : 4;
   const env = studio(renderer);
   post({ t: "step", step: "board" });
   const board = new Board(init.quality);
@@ -143,7 +147,9 @@ export class World {
   private metal = new Metal();
   private name = new Name();
   private lens: Lens;
-  private samples = 4;
+  private pace: Pace;
+  private high: boolean;
+  private ratio: number;
   private release: Senbonzakura;
   /** 0 on the page, 1 all the way into the game. */
   private play = 0;
@@ -155,7 +161,7 @@ export class World {
   private rehearsing = false;
   /** Waiting behind the loading screen, or not. */
   private go = false;
-  private pace = 1;
+  private haste = 1;
   private clap = 0;
   private jolt = 0;
   private dust: Dust;
@@ -171,29 +177,32 @@ export class World {
   private w = 1;
   private h = 1;
   private dpr = 1;
-  private maxDpr: number;
   private calm: boolean;
   private scroll = 0;
   private lastScroll = 0;
   private speed = 0;
   private nameAt: [number, number][] = [];
   private asleep = false;
+  private running = false;
   private last = 0;
-  private slow = 0;
   private frames: number[] = [];
-  private fast = 0;
   private beat = "";
   private palette: THREE.Color[] = [];
   private paletteMix = 0;
   private storm = 0;
   private gust = 0;
   private intro = 0;
-  private hovered: Button | null = null;
+  private hovered = false;
   private pressed: Button | null = null;
+  /** What on the bench the pointer has hold of, and where it took hold. */
+  private grabbed: { part: PartId; stick?: number; x: number; y: number } | null = null;
   private lastCell = { x: -1, y: -1 };
   private sunAngle = -1;
+  private skipShade = false;
   private v = { cam: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3() };
   private inverse = new THREE.Matrix4();
+  private frustum = new THREE.Frustum();
+  private ball = new THREE.Sphere();
   private skyA = new THREE.Color();
   private skyB = new THREE.Color();
   private dustColor = new THREE.Color();
@@ -212,21 +221,20 @@ export class World {
     this.calm = init.calm;
     this.scroll = this.lastScroll = init.scroll;
     this.nameAt = init.name;
-    // A budget in pixels, not in ratio: a 1440p monitor should not cost more than a laptop
-    const budget = Math.sqrt((high ? 2.9e6 : 1.1e6) / (init.layout.w * init.layout.h));
-    this.maxDpr = Math.min(high ? clamp(init.layout.dpr, 1.25, 1.5) : init.layout.dpr, budget);
-    this.dpr = this.maxDpr;
+    this.high = high;
+    this.ratio = init.layout.dpr;
+    const [max, min] = this.limits(init.layout.w, init.layout.h);
+    this.pace = new Pace(max, max, min);
+    this.dpr = max;
     renderer.toneMapping = THREE.NoToneMapping;
     // What you see through the shell is blurred by it anyway
     renderer.transmissionResolutionScale = 0.45;
-    // three draws that view into a buffer of its own, with as many samples as the canvas has: none. Pipelines
-    // belong to a sample count, so unless it matches ours, the driver builds every single one of them twice
-    renderer.capabilities.samples = this.samples;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.setClearColor(0x000000, 1);
-    this.lens = new Lens(renderer, init.quality, this.samples);
+    // three's own buffer for what shows through glass goes by the same number, or every pipeline is built twice
+    this.lens = new Lens(renderer, init.quality, renderer.capabilities.samples);
     this.dust = new Dust(high ? 900 : 420);
     this.release = new Senbonzakura(renderer, high);
     this.release.onPhase = (p) => this.tell("senbon", p);
@@ -246,12 +254,15 @@ export class World {
     };
 
     this.scene.environment = env;
+    // Done by hand, once a frame. Left to itself three would do it again for every pass
+    this.scene.matrixWorldAutoUpdate = false;
     this.scene.fog = new THREE.FogExp2("#000000", 0);
     this.key.position.set(-6, 9, 12);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.setScalar(high ? 2048 : 1024);
-    this.sun.shadow.radius = high ? 5 : 3;
-    this.sun.shadow.blurSamples = high ? 14 : 8;
+    // The same shape as the strip of board it covers. A square one spends most of itself on nothing
+    this.sun.shadow.mapSize.set(high ? 1664 : 1024, high ? 640 : 400);
+    this.sun.shadow.radius = high ? 4 : 3;
+    this.sun.shadow.blurSamples = high ? 8 : 6;
     this.sun.shadow.bias = -0.0004;
     const c = this.sun.shadow.camera;
     c.left = -7;
@@ -279,10 +290,9 @@ export class World {
     };
     on("press", (b) => this.shell.press(b));
     on("release", (b) => this.shell.release(b));
-    on("part", ({ id, value }) => {
-      this.board.trigger(id, value);
-      this.renderer.shadowMap.needsUpdate = true;
-    });
+    on("part", ({ id, value }) => this.board.trigger(id, value));
+    on("pad", (state) => this.board.pad(state));
+    this.board.tell = (name, payload) => this.tell(name, payload);
     on("play", (go) => {
       const { game } = this.screen;
       if (go && !game.playing) game.start();
@@ -303,50 +313,122 @@ export class World {
 
   /** Compile everything at once, side by side. Left alone, each would wait its turn and hold up a frame. */
   async warm() {
+    this.listen();
     this.camera.position.set(0, 0, 25);
     // The secret too: side by side it costs next to nothing here, and a dropped frame anywhere later
-    await Promise.all([this.lens.compile(this.scene, this.camera), this.lens.compile(this.release.scene, this.release.camera)]);
+    await Promise.all([this.backdrop.compile(this.renderer), this.lens.compile(this.scene, this.camera), this.lens.compile(this.release.scene, this.release.camera)]);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
   /**
    * A compiled shader is still not a fast one: drivers finish the job the
-   * first time something is drawn. So play the film through once, behind the
-   * loading screen, and let every first time happen where nobody is looking.
+   * first time something is drawn with it. So play the film through once,
+   * behind the loading screen, and let every first time happen where nobody is
+   * looking. The loading screen goes through the same driver, one thing at a
+   * time, so each first gets a turn of its own, with a gap for it to move in.
    */
   async rehearse() {
-    const gl = this.renderer.getContext();
-    const pixel = new Uint8Array(4);
     const y = this.scroll;
     const draw = (at: number) => {
-      const t = performance.now();
       this.scroll = this.lastScroll = at;
       this.render(0);
-      // Wait for the GPU to really finish it
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      return performance.now() - t;
     };
     this.rehearsing = true;
     this.intro = 1;
-    // Middle of each scene, except the glass, which is worth seeing in mid-air
-    const scenes = this.table.map((r) => (r.from + r.to) / 2);
-    scenes.unshift(scenes[0]);
-    let began = 0;
-    for (let i = 0; i < scenes.length; i++) {
-      const ms = draw(scenes[i]);
-      began ||= performance.now();
-      // The first pass pays for compiling. If the second is this slow, there is no GPU behind it
-      if (i === 1 && ms > 350) throw new Error("rendering in software, too slow to be worth it");
-      this.post({ t: "step", step: "rehearse", part: (i + 1) / (scenes.length + 1) });
-      // Let messages through, and give up politely on slow phones: what is left will warm up as it is reached
-      await new Promise((r) => setTimeout(r));
-      if (performance.now() - began > 2000) break;
+    // A thumbnail will do. The work is the same whatever the size of the picture
+    this.setDpr(48 / this.h);
+    for (const pass of [...this.lens.passes(), () => this.backdrop.prepare(this.renderer, true)]) {
+      pass();
+      await this.settled();
     }
+    const cast: THREE.Mesh[] = [];
+    this.scene.traverse((o) => "material" in o && cast.push(o as THREE.Mesh));
+    const only = (list: THREE.Mesh[]) => {
+      cast.forEach((m) => (m.layers.mask = 0));
+      list.forEach((m) => (m.layers.mask = 1));
+    };
+    // Pictures first, a million pixels at a time or so. The board's own is eight million
+    const pictures = cast.flatMap((m) => [m.material].flat().flatMap((o) => Object.values(o).filter((v) => v instanceof THREE.Texture && v.image && v !== this.scene.environment) as THREE.Texture[]));
+    let sent = 0;
+    for (const picture of new Set(pictures)) {
+      this.renderer.initTexture(picture);
+      sent += picture.width * picture.height;
+      if (sent > 1e6) sent = await this.settled().then(() => 0);
+    }
+    const met = new Set<string>();
+    // Middle of each scene
+    const scenes = this.table.map((r) => (r.from + r.to) / 2);
+    const began = performance.now();
+    let done = 0;
+    const share = 0.9 / this.renderer.info.programs!.length;
+    for (let i = 0; i < scenes.length; i++) {
+      only([]);
+      draw(scenes[i]);
+      const fresh: THREE.Mesh[] = [];
+      this.scene.traverseVisible((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!("material" in o)) return;
+        const looks = [mesh.material].flat().map((m) => this.look(mesh, m));
+        if (looks.every((l) => met.has(l))) return;
+        looks.forEach((l) => met.add(l));
+        fresh.push(mesh);
+      });
+      for (const mesh of fresh) {
+        const { frustumCulled } = mesh;
+        mesh.frustumCulled = false;
+        only([mesh]);
+        this.renderer.shadowMap.needsUpdate = mesh.castShadow || mesh.receiveShadow;
+        draw(scenes[i]);
+        mesh.frustumCulled = frustumCulled;
+        await this.settled();
+        this.post({ t: "step", step: "rehearse", part: (done += share) });
+      }
+      // Then all of it, so that everything has been sent across
+      only(cast);
+      draw(scenes[i]);
+      await this.settled();
+      // Give up politely on slow phones: what is left will warm up as it is reached
+      if (performance.now() - began > 4000) break;
+    }
+    /* Now that nothing is new, see how long the real thing takes, and at what size it fits */
+    this.setDpr(Math.min(this.pace.dpr, this.pace.dpr * 0.5 + 0.2));
+    let worst = 0;
+    for (const id of [this.table[0].id, "lab"]) {
+      const r = this.table.find((t) => t.id === id);
+      if (!r) continue;
+      draw((r.from + r.to) / 2);
+      await this.settled();
+      worst = Math.max(worst, await this.settled(() => [0, 1, 2].forEach(() => draw((r.from + r.to) / 2))) / 3);
+    }
+    if (worst > 300) throw new Error("rendering in software, too slow to be worth it");
+    this.pace.aim(worst, this.w * this.h * this.dpr * this.dpr, this.w * this.h);
+    this.setDpr(this.pace.dpr);
     this.glass.heal();
     this.screen.show("console");
     this.scroll = this.lastScroll = y;
     this.intro = 0;
     this.rehearsing = false;
+  }
+
+  /** What the driver has to build before it can draw this. Two things that look the same here share it. */
+  private look(mesh: THREE.Mesh, m: THREE.Material) {
+    const { currentProgram } = this.renderer.properties.get(m) as { currentProgram?: { id: number } };
+    return [currentProgram?.id ?? m.uuid, m.blending, m.side, m.transparent, m.depthWrite, m.depthTest, mesh.castShadow, Object.keys(mesh.geometry.attributes)].join();
+  }
+
+  /** Waits for the GPU to finish, without holding anybody else up. If that took a while, everybody gets a frame in. */
+  private async settled(work?: () => void) {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const from = performance.now();
+    work?.();
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
+    gl.flush();
+    do await new Promise((r) => setTimeout(r));
+    while (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && !gl.isContextLost());
+    gl.deleteSync(sync);
+    const ms = performance.now() - from;
+    if (!work && ms > 9) await new Promise((r) => requestAnimationFrame(r));
+    return ms;
   }
 
   private tell(name: string, payload: unknown) {
@@ -365,7 +447,7 @@ export class World {
       case "go":
         this.go = true;
         if (!m.pull) this.intro = 1;
-        this.pace = m.brisk ? 1.5 : 1;
+        this.haste = m.brisk ? 1.5 : 1;
         break;
       case "move":
         this.aim(m.x, m.y);
@@ -374,6 +456,12 @@ export class World {
         if (this.release.active) break;
         if (this.inGame) {
           this.screen.game.target = this.column();
+          break;
+        }
+        if (this.grabbed?.stick !== undefined) {
+          const dx = clamp((m.x - this.grabbed.x) / 46, -1, 1);
+          const dy = clamp((m.y - this.grabbed.y) / 46, -1, 1);
+          this.tell("pad", (this.grabbed.stick ? { held: 0, x: 0, y: 0, rx: dx, ry: dy } : { held: 0, x: dx, y: dy, rx: 0, ry: 0 }) satisfies PadState);
           break;
         }
         this.hover();
@@ -387,6 +475,9 @@ export class World {
       case "up":
         if (this.pressed) this.tell("release", this.pressed);
         this.pressed = null;
+        if (this.grabbed?.part === "coil") this.tell("part", { id: "coil", value: false });
+        if (this.grabbed?.part === "bridge") this.tell("pad", { held: 0, x: 0, y: 0, rx: 0, ry: 0 } satisfies PadState);
+        this.grabbed = null;
         break;
       case "sleep":
         this.asleep = m.asleep;
@@ -438,12 +529,24 @@ export class World {
       }
       return;
     }
-    if (this.board.group.visible) {
-      const part = this.cast(this.board.targets);
-      if (part && part.distance < 6) this.tell("part", { id: part.object.userData.part as PartId });
+    const touched = this.bench();
+    if (touched) {
+      const { part, bit, stick, flip } = touched;
+      this.grabbed = { part, stick, x: ((this.pointer.x + 1) / 2) * this.w, y: ((1 - this.pointer.y) / 2) * this.h };
+      if (part === "bridge") {
+        if (bit !== undefined) this.tell("pad", { held: 1 << bit, x: 0, y: 0, rx: 0, ry: 0 } satisfies PadState);
+      } else if (part === "coil") this.tell("part", { id: "coil", value: true });
+      else this.tell("part", { id: part, value: flip === undefined ? undefined : this.board.adder.flipped(flip) });
     }
     const cell = this.cell();
     if (cell) this.field.splash(cell.x, cell.y, 0.42, 4);
+  }
+
+  /** What on the bench is under the pointer. Only ever the thing being shown. */
+  private bench() {
+    if (!this.board.group.visible || !IS_PART(this.beat)) return null;
+    const hit = this.cast(this.board.targets.filter((m) => m.userData.part === this.beat));
+    return hit ? (hit.object.userData as { part: PartId; bit?: number; stick?: number; flip?: number }) : null;
   }
 
   private crack(x: number, y: number) {
@@ -453,10 +556,10 @@ export class World {
 
   private hover() {
     const hit = this.beat === "hero" ? this.cast(this.shell.hitTargets) : undefined;
-    const id = (hit?.object.userData.button as Button) ?? (this.beat === "hero" && this.cell() ? "a" : null);
-    if (id !== this.hovered) {
-      this.hovered = id;
-      this.post({ t: "cursor", pointer: id !== null });
+    const over = Boolean(hit ?? (this.beat === "hero" ? this.cell() : this.bench()));
+    if (over !== this.hovered) {
+      this.hovered = over;
+      this.post({ t: "cursor", pointer: over });
     }
   }
 
@@ -485,12 +588,22 @@ export class World {
       return { id, raw, stop: fill(raw), from: y - rest, to: y + rest };
     });
     if (resized) {
-      this.setDpr(this.dpr);
+      this.pace.fit(...this.limits());
+      this.setDpr(this.pace.dpr);
       this.camera.aspect = this.w / this.h;
       this.release.resize(this.camera.aspect);
       this.name.build(l.name);
     }
     this.metal.engrave(l.heading);
+  }
+
+  /** The finest and the coarsest worth drawing. In pixels, so a big monitor does not cost more than a laptop. */
+  private limits(w = this.w, h = this.h): [max: number, min: number] {
+    const { ratio, high } = this;
+    // Between a screen's own pixels there is still something to gain. Beyond them, on one that has no more, there is not
+    const budget = high ? (ratio > 1 ? 2.6e6 : 3.7e6) : 1.1e6;
+    const max = Math.min(high ? clamp(ratio, 1, 1.5) : ratio, Math.sqrt(budget / (w * h)));
+    return [max, Math.min(max, clamp(max * 0.5, 0.6, 1))];
   }
 
   private setDpr(dpr: number) {
@@ -503,22 +616,53 @@ export class World {
 
   /* -------------------------------------------------------------- frame */
 
+  /** Runs from early on, only to learn how often this screen refreshes. */
+  private listen() {
+    let last = 0;
+    const ear = (now: number) => {
+      if (this.running) return;
+      requestAnimationFrame(ear);
+      if (last) this.pace.listen(now - last);
+      last = now;
+    };
+    requestAnimationFrame(ear);
+  }
+
   start() {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const { pace } = this;
+    this.running = true;
     this.last = performance.now();
+    let refreshed = this.last;
     let first = true;
     let stopped = false;
+    let sync: WebGLSync | null = null;
+    let early = false;
     const loop = (now: number) => {
       if (stopped) return;
       requestAnimationFrame(loop);
+      const gap = now - refreshed;
+      refreshed = now;
+      if (this.asleep) return void (this.last = now);
+      pace.listen(gap);
       const ms = now - this.last;
+      if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.SIGNALED) {
+        early = ms < pace.wanted - pace.period / 2;
+        gl.deleteSync(sync);
+        sync = null;
+      }
+      if (!pace.beat(ms)) return;
       this.last = now;
-      if (this.asleep) return;
       if (this.hopeless(ms)) {
         stopped = true;
         return this.post({ t: "failed", reason: "rendering in software, too slow to be worth it" });
       }
-      this.adapt(ms);
+      if (pace.frame(ms, early)) this.setDpr(pace.dpr);
       this.render(Math.min(ms / 1000, 0.05));
+      early = false;
+      if (sync) gl.deleteSync(sync);
+      // On a fast screen: was there time to spare for drawing more often?
+      sync = pace.every > 1 ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       this.frames.push(ms);
       if (this.frames.length > 240) this.frames.shift();
       if (first) this.post({ t: "ready" });
@@ -538,21 +682,12 @@ export class World {
     return this.crawl >= 6;
   }
 
-  /** Trade resolution for frame rate, and take it back when there is room. */
-  private adapt(ms: number) {
-    if (ms > 100) return;
-    this.slow = ms > 21 ? this.slow + 1 : Math.max(0, this.slow - 0.5);
-    this.fast = ms < 17.5 ? this.fast + 1 : 0;
-    if (this.slow > 14 && this.dpr > 0.7) {
-      // Never climb back to a resolution that has already failed once
-      this.maxDpr = Math.min(this.maxDpr, this.dpr * 0.92);
-      this.setDpr(Math.max(0.7, this.dpr * 0.8));
-      this.slow = this.fast = 0;
-    } else if (this.fast > 420 && this.dpr < this.maxDpr) {
-      this.setDpr(Math.min(this.maxDpr, this.dpr * 1.15));
-      this.fast = 0;
-    }
-  }
+  /** By last frame's camera, which is close enough. */
+  private sees = (x: number, y: number, r: number) => {
+    this.ball.center.set(x, y, BOARD_Z + 0.8);
+    this.ball.radius = r;
+    return this.frustum.intersectsSphere(this.ball);
+  };
 
   private locate() {
     const y = this.scroll;
@@ -590,7 +725,7 @@ export class World {
       this.beat = near.id;
       this.post({ t: "beat", id: near.id, ink: near.raw.ink, menu: near.raw.menu ?? near.raw.ink, heat: near.stop.heat });
     }
-    if (this.go) this.intro = still ? 1 : Math.min(1, this.intro + (dt * this.pace) / ARRIVAL);
+    if (this.go) this.intro = still ? 1 : Math.min(1, this.intro + (dt * this.haste) / ARRIVAL);
     const come = arrival(still ? 1 : this.intro);
     if (this.go && !this.landed && this.intro >= CLAP) {
       this.landed = true;
@@ -647,10 +782,12 @@ export class World {
     this.camera.translateX((p.sx * 0.035 * (1 - into * 0.8) + Math.sin(time * 0.31) * 0.014 * sway) * reach * out);
     this.camera.translateY((p.sy * 0.025 + Math.sin(time * 0.23 + 1) * 0.009 * sway) * reach * out);
     this.jolt = Math.max(0, this.jolt - dt * 2.6);
-    const kick = this.board.recoil * 0.05 + this.jolt * this.jolt * 0.22 * into + this.clap * this.clap * 0.32;
+    const kick = this.board.recoil * 0.07 * sway + this.jolt * this.jolt * 0.22 * into + this.clap * this.clap * 0.32;
     if (kick > 0.0005) this.camera.translateX((Math.random() - 0.5) * kick);
     this.camera.lookAt(look);
-    this.camera.fov = lerp(mix("fov"), 30, come.close);
+    // Time holds its breath while the slug is in the barrel, and so does the lens
+    const { hush, spark } = this.board.coil;
+    this.camera.fov = lerp(mix("fov"), 30, come.close) * (1 - hush * 0.16);
     const sx = (lerp(lerp(s.shift[0], e.shift[0], k), lerp(s.tall.shift[0], e.tall.shift[0], k), portrait)) * (1 - into) * out;
     const sy = (lerp(lerp(s.shift[1], e.shift[1], k), lerp(s.tall.shift[1], e.tall.shift[1], k), portrait)) * (1 - into) * out;
     this.camera.setViewOffset(this.w, this.h, -sx * this.w, sy * this.h, this.w, this.h);
@@ -685,7 +822,7 @@ export class World {
     this.board.group.visible = boardUp > 0.02;
     this.board.group.position.z = BOARD_Z - explode * 2.1 - (1 - boardUp) * 9;
     this.board.wake(come.charge, come.wave, come.surge);
-    this.board.update(dt, mix("sun") > 0.2 && !this.rehearsing, Math.max(explode, 1 - shell, come.room), (id) => lerp(up(a.id, id), up(b.id, id), k) * come.stand(Math.abs(PARTS[id as PartId][0] - CENTRE.x) / 6));
+    this.board.update(dt, mix("sun") > 0.2 && !this.rehearsing, Math.max(explode, 1 - shell, come.room), (id) => lerp(up(a.id, id), up(b.id, id), k) * come.stand(Math.abs(PARTS[id as PartId][0] - CENTRE.x) / 6), this.sees);
     this.shell.drape(this.shell.panel.position.z, this.board.group.position.z, shell > 0.02 && come.front === 0);
     const { lit, dawn } = come;
     // Only while it is shut in: with the case open it shows up as a hot spot on bare glass
@@ -697,7 +834,14 @@ export class World {
       this.ember.position.set(CENTRE.x, CENTRE.y, BOARD_Z + 1.5 + come.wave * 0.12);
     }
     this.oled.intensity = lit * mix("glow") * shell * 5;
-    this.oled.position.z = this.shell.panel.position.z + 1.1;
+    this.oled.position.set(0, 0, this.shell.panel.position.z + 1.1);
+    this.oled.color.set("#cfe8f0");
+    if (spark.power > 0.01) {
+      // The console's own lamp is off down here, so the arcs may borrow it
+      this.oled.intensity = spark.power * 9;
+      this.oled.color.set("#8fb4ff");
+      this.oled.position.set(PARTS.coil[0], PARTS.coil[1], this.board.group.position.z).add(spark.at);
+    }
 
     /* Name: behind the console, so the shell refracts it */
     this.name.group.visible = a.id === "hero";
@@ -747,8 +891,10 @@ export class World {
 
     /* Light and sky */
     const sun = mix("sun");
-    this.sun.intensity = sun * 3.4;
-    this.key.intensity = lerp(1.1, 0.25, sun) * dawn * (1 - come.pitch * 0.55);
+    this.sun.intensity = sun * 3.4 * (1 - hush * 0.62);
+    // On the bench the sun is behind everything, so the key comes round to the camera's side and cools off
+    this.key.intensity = lerp(1.1, 1.5, sun) * dawn * (1 - come.pitch * 0.55) * (1 - hush * 0.5);
+    this.key.position.set(-6, lerp(9, -9, sun), lerp(12, 7, sun));
     this.sky.intensity = lerp(0.35, 0.5, sun) * dawn;
     this.scene.environmentIntensity = lerp(1, 0.7, sun) * dawn;
     // The sun hangs just past the subject, a little to the left, wherever the camera is looking
@@ -756,7 +902,9 @@ export class World {
     if (sun > 0.02) {
       const angle = Math.round(bearing * 60) / 60;
       this.sun.position.set(Math.cos(angle) * 12, Math.sin(angle) * 12, BOARD_Z + 4.1);
-      if (angle !== this.sunAngle || this.board.moving) {
+      // Redrawing every shadow costs as much as drawing the scene. Every other frame is plenty
+      this.skipShade = !this.skipShade && !this.rehearsing;
+      if (angle !== this.sunAngle || (this.board.moving && !this.skipShade)) {
         this.sunAngle = angle;
         this.renderer.shadowMap.needsUpdate = true;
         this.board.moving = false;
@@ -787,14 +935,15 @@ export class World {
       u.uLampA.value.lerp(this.v2.copy(this.palette[2]).multiplyScalar(1.5), this.paletteMix);
       u.uLampB.value.lerp(this.v2.copy(this.palette[4]).multiplyScalar(1.4), this.paletteMix);
     }
-    this.key.color.copy(temper(heat * 0.45, this.v2));
+    this.key.color.copy(temper(heat * 0.45, this.v2).lerp(FILL, sun));
     this.field.uniforms.uKey.value.copy(this.v2);
     // In the overview it rests on the horizon, clear of the title
     const overview = (a.id === "lab" ? 1 - k : 0) + (b.id === "lab" ? k : 0);
     // The disc sits lower than the light that comes from it, so it stays in frame
     const disc = this.v.t.set(cam.x + Math.cos(bearing) * 60, cam.y + Math.sin(bearing) * 60, cam.z - lerp(3.2 + overview * 10.5, 17, portrait)).project(this.camera);
     // and it never climbs up behind the menu, however short the window is
-    const height = Math.min(disc.y * 0.5 + 0.5, 0.765);
+    // On a phone the words are above the subject, not beside it, so the sun stays down behind the subject
+    const height = Math.min(disc.y * 0.5 + 0.5, lerp(0.765, 0.385, portrait));
     u.uSun.value.set((disc.x * 0.5 + 0.5) * this.w * this.dpr, height * this.h * this.dpr, disc.z < 1 ? ramp(sun, 0.45, 1) * (1 - mix("metal")) : 0);
     const fog = this.scene.fog as THREE.FogExp2;
     fog.color.copy(this.skyB);
@@ -816,10 +965,12 @@ export class World {
     this.dust.points.visible = near.id !== "shell" || storm > 0;
 
     this.scene.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.inverse.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));
     this.field.syncNormals(this.camera);
     this.lens.focus.distance = reach;
     this.lens.focus.strength = Math.max(mix("dof"), come.pitch * 0.9);
     this.lens.speed = still ? 0 : this.speed;
+    this.backdrop.prepare(this.renderer);
     this.lens.render(this.scene, this.camera, still ? 0 : time);
   }
 
@@ -833,12 +984,15 @@ export class World {
       beat: this.beat,
       frames: this.frames.slice(),
       dpr: this.dpr,
+      every: this.pace.every,
+      period: this.pace.period,
       playing: this.screen.playing,
       depth: this.screen.game.depth,
       mode: this.screen.game.mode,
       release: this.release.active,
       cracks: this.glass.hits.length,
       fan: this.board.fanRate,
+      phone: this.board.phonePlaying,
       buttonA: at(this.shell.hitTargets.find((m) => m.userData.button === "a")!),
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,

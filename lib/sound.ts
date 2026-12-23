@@ -312,19 +312,45 @@ function listen() {
       if (value !== false) shot("whoosh", { gain: 0.3, rate: 0.55, low: 900, room: 0.4, after: 0.1 });
     } else if (id === "plant") {
       if (typeof value !== "number" || Math.random() < 0.16) shot("gem", { gain: 0.07, rate: rand(0.4, 0.9), low: 1800, room: 0.8 });
-    } else if (id === "bridge") {
-      shot("click", { gain: 0.36 });
-      [0, 3].forEach((n, i) => shot("ping", { gain: 0.13, rate: note(n) * 0.72, room: 0.9, after: 0.12 + i * 0.2, pan: i ? 0.4 : -0.2 }));
     } else if (id === "coil") {
-      shot("whoosh", { gain: 0.4, rate: 0.7, reverse: true, room: 0.3 });
-      weight(60, 210, 0.46, 0.12);
-      shot("spring", { gain: 0.6, rate: 0.8, room: 0.6, after: 0.45 });
-      shot("slam", { gain: 0.8, rate: 0.85, room: 0.6, after: 0.45 });
-      shot("boom", { gain: 0.6, rate: 0.75, room: 0.5, after: 0.45 });
-      weight(140, 30, 0.7, 0.7, 0.45);
+      if (value === false) return;
+      // Current looking for the short way home, for as long as they hold it
+      shot("relay", { gain: 0.42, rate: 1.1, room: 0.2 });
+      weight(52, 240, 1.7, 0.16, 0.05);
     } else if (id === "adder") {
       shot("click", { gain: 0.42, rate: rand(0.98, 1.06), room: 0.12 });
     }
+  });
+
+  let held = 0;
+  on("pad", (s) => {
+    const fresh = s.held & ~held;
+    if (fresh) {
+      shot("click", { gain: 0.3, rate: rand(1.2, 1.32), room: 0.06 });
+      shot("thock", { gain: 0.2, rate: 1.1, room: 0.05 });
+      // Down the wire, into the box, and out of the other side as something else
+      const n = 31 - Math.clz32(fresh);
+      shot("ping", { gain: 0.09, rate: note(n % 5) * 0.72, room: 0.9, after: 0.17, pan: 0.35 });
+    } else if (held & ~s.held) shot("tick", { gain: 0.08, rate: 1.5, room: 0.05 });
+    held = s.held;
+  });
+  let volts = 0;
+  on("volts", (v) => {
+    if (v > volts && Math.random() < 0.34) shot(pick("crack1", "crack2", "crack3"), { gain: rand(0.03, 0.09) * (0.5 + v / 400), rate: rand(1.7, 2.9), pan: rand(-0.3, 0.1), room: 0.35 });
+    volts = v;
+  });
+  on("shot", ({ kind, power, long }) => {
+    if (kind === "switch") {
+      shot("relay", { gain: 0.5 * power, rate: 0.7, room: 0.4 });
+      // Slow motion has a sound, and everybody knows what it is
+      weight(120, 34, long + 0.2, 0.5 * power);
+      for (let i = 0; i < 5; i++) shot("thock", { gain: 0.32 * power, rate: 0.55 + i * 0.09, low: 700, room: 0.5, after: long * Math.sqrt((i + 0.6) / 5.4) });
+      return;
+    }
+    shot("spring", { gain: 0.6 * power, rate: 0.8, room: 0.6 });
+    shot("slam", { gain: 0.35 + 0.5 * power, rate: 0.85, room: 0.6 });
+    shot("boom", { gain: 0.7 * power, rate: 0.75, room: 0.5 });
+    weight(140, 30, 0.7, 0.75 * power);
   });
 
   on("game", (e) => {

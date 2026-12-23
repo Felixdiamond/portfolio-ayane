@@ -14,7 +14,7 @@ bun run lint
 | Where | What |
 | --- | --- |
 | `app/`, `components/`, `data/` | The page. Server-rendered text, complete without any 3D. Edit words in `data/index.ts`. |
-| `world/` | The 3D, written against plain three.js. Runs in a Web Worker on an `OffscreenCanvas`, so it can never block the page. |
+| `world/` | The 3D, written against plain three.js. Runs in a Web Worker on an `OffscreenCanvas`, so its code never blocks the page. Its drawing still can: see below. |
 | `lib/stage.ts` | The bridge. Measures the page, sends scroll and pointer to the worker, relays events. |
 | `lib/bus.ts` | Typed events. The only way the page and the world talk. |
 | `lib/sound.ts` | Foley and ambience. Loads nothing until someone turns sound on. |
@@ -39,14 +39,30 @@ last one is down, the 3D board is already underneath at the one distance where e
 taken away. `world/arrival.ts` is what happens next.
 
 Before that, `rehearse()` draws every scene once where nobody can see, because a GPU only finishes building a shader the
-first time it is used. Two rules keep that short: compile against the buffer you will draw into (`Lens.compile`), and put
-numbers in uniforms, not in shader source, so materials can share programs (`surface.ts`).
+first time it is used. The loading screen goes through the same GPU, so everything new gets a turn of its own with a gap
+after it, or the loader would freeze.
+
+### Keeping it smooth
+
+A visitor's browser draws the page and the 3D on one thread. A worker does not get around that, so the budget is real:
+
+- **Few shaders.** The first visit pays for each one, about a tenth of a second for the big ones. Whatever differs between
+  two materials goes in a uniform, not in the source: every worn surface shares one program (`weather` in `surface.ts`),
+  and so does everything see-through (`film` in `kit.ts`). Compile against the buffer you will draw into (`Lens.compile`).
+- **An even rhythm.** `pace.ts` decides how often to draw and how finely. It measures the screen's refresh and the cost of a
+  frame, and gives up pixels before it gives up rhythm. It is plain logic, so it can be tried on screens you do not own.
+- **Nothing off screen.** The board skips the parts the camera cannot see, down to not moving them.
+
+To see what a visitor sees, record a trace in DevTools and look at the GPU process. Frame counters in the page or the worker
+can say 60 while the screen stands still. Test first visits with shaders the driver has not cached.
 
 ### The parts
 
 - `screen.ts` draws the 128x64 display with Canvas 2D: colour is a block's colour, alpha is its height. `pixels.ts` turns that into 8,192 blocks.
 - `descent.ts` is the game. It knows nothing about rendering or input, so it can be simulated headlessly to tune difficulty.
 - `board.ts` builds the board that `route.ts` laid out. `surface.ts` adds the wear.
+- `parts/` is what stands on it, one file each, all of them working: they get a `Site` and return a `Part`. `kit.ts` is the
+  box of pieces they are built from, `sculpt.ts` is the clay for anything made to be held.
 - `post.ts` is the lens: bloom, depth of field, grain.
 - `senbonzakura.ts` is a secret.
 

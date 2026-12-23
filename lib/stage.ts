@@ -2,7 +2,7 @@ import type { FontFile, FromWorld, Layout, ToWorld } from "@/world/protocol";
 import { emit, on } from "./bus";
 
 /** Events the page raises that the world must hear. Everything else flows the other way. */
-const FORWARD = ["press", "release", "language", "provider", "wallpaper", "part", "bankai", "play", "sheathe"] as const;
+const FORWARD = ["press", "release", "language", "provider", "wallpaper", "part", "pad", "bankai", "play", "sheathe"] as const;
 
 function measure(): Layout {
   const y = scrollY;

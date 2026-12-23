@@ -53,7 +53,7 @@ export class Name {
         map.anisotropy = 8;
         // Two passes: a hard-edged opaque core the shell can refract, and a soft one for clean edges
         const core = new THREE.MeshBasicMaterial({ map, alphaTest: 0.92, fog: false, side: THREE.DoubleSide });
-        const soft = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
+        const soft = new THREE.MeshBasicMaterial({ map, transparent: true, forceSinglePass: true, depthWrite: false, fog: false, side: THREE.DoubleSide });
         this.materials.push(core, soft);
         const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), core);
         const edge = new THREE.Mesh(mesh.geometry, soft);
