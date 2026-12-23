@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { holdForBoot } from "@/lib/boot";
+import { hireWorker, startStage } from "@/lib/stage";
 import styles from "./World.module.css";
 
 /**
@@ -11,21 +13,28 @@ export default function World() {
   const canvas = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    let stage: ReturnType<(typeof import("@/lib/stage"))["startStage"]> | null = null;
+    let stage: ReturnType<typeof startStage> | null = null;
     let cancelled = false;
     const el = canvas.current!;
+    const free = holdForBoot();
+    window.__boot?.to("page");
     if (!("transferControlToOffscreen" in el)) {
       document.documentElement.dataset.world = "off";
-      return;
+      window.__boot?.leave("fall");
+      return free;
     }
-    Promise.all([import("@/lib/stage"), document.fonts.ready]).then(([{ startStage }]) => {
+    // Its code can be on the way while the page is still waiting for type to measure
+    const worker = hireWorker();
+    document.fonts.ready.then(() => {
       if (cancelled) return;
-      stage = startStage(el);
-      (window as unknown as { __stage: Worker }).__stage = stage.worker;
+      stage = startStage(el, worker);
+      (window as unknown as { __stage: Worker }).__stage = worker;
     });
     return () => {
       cancelled = true;
+      free();
       stage?.stop();
+      worker.terminate();
     };
   }, []);
 

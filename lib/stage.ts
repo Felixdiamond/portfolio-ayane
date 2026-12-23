@@ -59,15 +59,30 @@ function fontFiles(): FontFile[] {
   return out;
 }
 
+export function hireWorker() {
+  const worker = new Worker(new URL("../world/worker.ts", import.meta.url), { type: "module" });
+  // From the first moment, because it starts talking (or fails to load) before the page is ready for it
+  worker.addEventListener("message", ({ data: m }: MessageEvent<FromWorld>) => m.t === "step" && window.__boot?.to(m.step, m.part));
+  worker.addEventListener("error", (e) => document.documentElement.dataset.world !== "on" && giveUp(e.message || "the worker did not load"));
+  return worker;
+}
+
+function giveUp(reason: string) {
+  console.warn("3D world unavailable, showing the page without it.", reason);
+  document.documentElement.dataset.world = "off";
+  window.__boot?.leave("fall");
+  window.__boot?.end();
+  emit("play", false);
+}
+
 /**
  * Runs the 3D world on its own thread. This side only measures the page and
  * passes along scroll, pointer and events; it never touches three.js.
  */
-export function startStage(canvas: HTMLCanvasElement) {
+export function startStage(canvas: HTMLCanvasElement, worker: Worker) {
   const root = document.documentElement;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const small = matchMedia("(pointer: coarse)").matches || innerWidth < 820;
-  const worker = new Worker(new URL("../world/worker.ts", import.meta.url), { type: "module" });
   const send = (m: ToWorld, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
   const words = Array.from(document.querySelectorAll<HTMLElement>("[data-word]"));
   const nameAt = () => words.map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.top] as [number, number]; });
@@ -80,15 +95,24 @@ export function startStage(canvas: HTMLCanvasElement) {
   const offscreen = canvas.transferControlToOffscreen();
   send({ t: "init", canvas: offscreen, layout: measure(), fonts: fontFiles(), calm, quality: small ? "low" : "high", scroll: scrollY, name: nameAt() }, [offscreen]);
 
+  const boot = window.__boot;
+  /** The display is what you were already looking at, so back out of it. Anywhere else on the page, just clear the view. */
+  const go = () => {
+    const pull = !!boot && !boot.gone && !calm && scrollY < innerHeight * 0.14;
+    send({ t: "go", pull, brisk: !!boot?.seen });
+    boot?.leave(pull ? "swap" : "fall");
+  };
+
   worker.onmessage = ({ data: m }: MessageEvent<FromWorld>) => {
     if (m.t === "ready") {
       root.dataset.world = "on";
       emit("ready");
-    } else if (m.t === "failed") {
-      console.warn("3D world unavailable, showing the page without it.", m.reason);
-      root.dataset.world = "off";
-      emit("play", false);
-    } else if (m.t === "beat") {
+      if (!boot || boot.gone) return go();
+      boot.full = go;
+      boot.to("ready");
+    } else if (m.t === "arrived") boot?.end();
+    else if (m.t === "failed") giveUp(m.reason);
+    else if (m.t === "beat") {
       root.dataset.beat = m.id;
       root.dataset.ink = m.ink;
       root.dataset.menu = m.menu;

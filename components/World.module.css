@@ -10,6 +10,12 @@
 
 :global(html[data-world="on"]) .canvas {
   visibility: visible;
+  /* Hidden by the loading screen, unless someone skipped it */
+  animation: appear 0.45s linear both;
+}
+
+@keyframes appear {
+  from { opacity: 0; }
 }
 
 :global(html[data-world="off"]) .canvas {

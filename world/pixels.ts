@@ -14,6 +14,7 @@ const vertex = /* glsl */ `
   uniform float uLift;
   uniform float uOpen;
   uniform float uTime;
+  uniform float uShy;
   varying vec3 vN;
   varying vec3 vP;
   varying vec4 vCell;
@@ -48,6 +49,8 @@ const vertex = /* glsl */ `
       o = o * o;
       vec3 axis = normalize(aSeed.xyz - 0.5);
       p = spin(axis, o * (5.0 + aSeed.x * 7.0) + uTime * 0.4 * min(o, 1.0)) * (p * (1.0 + o * 0.6));
+      // While the screen is still arriving, only the lit ones are there to be seen
+      p *= mix(1.0, smoothstep(0.3, 0.7, vCell.a), uShy);
       vN = spin(axis, o * (5.0 + aSeed.x * 7.0) + uTime * 0.4 * min(o, 1.0)) * normal;
       p.xy += at / r * o * (1.6 + aSeed.y * 3.4);
       p.z += o * (aSeed.z * 4.0 - 0.6);
@@ -187,6 +190,7 @@ export class PixelField {
       uOpen: { value: 0 },
       uTime: { value: 0 },
       uGlow: { value: 1 },
+      uShy: { value: 0 },
       uOff: { value: new THREE.Color("#0b0d10") },
       uOn: { value: new THREE.Color("#eaf6ff") },
       uTint: { value: 0 },

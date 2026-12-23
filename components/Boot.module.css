@@ -1,0 +1,64 @@
+.boot {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: none;
+  width: 100vw;
+  height: 100lvh;
+  background: #000;
+}
+
+/* Only a running script can take this away again, so only a running script may show it */
+:global(html[data-js]) .boot:not([hidden]) {
+  display: block;
+}
+
+.boot canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The world is showing the same picture underneath, so this only has to stop being there */
+.boot[data-out="swap"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.26s linear;
+}
+
+/* It cuts its own way out, so there must be nothing behind it */
+.boot[data-out="fall"] {
+  background: none;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot[data-out="fall"] {
+    opacity: 0;
+    transition: opacity 0.6s;
+  }
+}
+
+.boot button {
+  position: absolute;
+  top: calc(100svh - 4.75rem);
+  left: 50%;
+  min-height: 2.75rem;
+  padding: 0 1.4rem;
+  color: #9cc3d2;
+  border-radius: 100px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-50%);
+  transition: opacity 0.5s, visibility 0s 0.5s;
+}
+
+.boot button[data-on] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.5s;
+}
+
+.boot button:hover {
+  color: #fff;
+}

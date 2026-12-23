@@ -1,12 +1,16 @@
 import type Lenis from "lenis";
 
 let lenis: Lenis | null = null;
-export const setLenis = (l: Lenis | null) => void (lenis = l);
+let locks = 0;
+export function setLenis(l: Lenis | null) {
+  lenis = l;
+  // Something may have taken hold of the page before there was anything to stop
+  if (locks) l?.stop();
+}
 
 /** True while a menu link is flying the page somewhere. */
 export const trip = { on: false };
 
-let locks = 0;
 /** Hold the page still while something else has the pointer. Counted, so two holders cannot free each other. */
 export function lockScroll(on: boolean) {
   locks = Math.max(0, locks + (on ? 1 : -1));
@@ -60,6 +64,8 @@ export function settlePoint(y: number, direction: number) {
       return { from: middle - hold, to: middle + hold };
     });
   const next = places.findIndex((p) => p.to >= y - 2);
+  // On the way back up, the top is the top
+  if (next === 0 && direction < 0 && y > 2) return 0;
   if (next < 0 || places[next].from <= y + 2) return null;
   const b = places[next];
   const a = places[next - 1];
@@ -69,5 +75,6 @@ export function settlePoint(y: number, direction: number) {
   const slip = 12;
   const onward = direction > 0 ? y - a.to > slip : direction < 0 ? b.from - y < slip : y - a.to > b.from - y;
   // Stop a little inside, so a pixel of drift does not start the camera again
-  return onward ? b.from + (b.to - b.from) * 0.12 : Math.max(0, a.to - (a.to - a.from) * 0.12);
+  if (onward) return b.from + (b.to - b.from) * 0.12;
+  return next === 1 && direction < 0 ? 0 : Math.max(0, a.to - (a.to - a.from) * 0.12);
 }

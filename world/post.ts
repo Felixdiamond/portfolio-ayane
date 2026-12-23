@@ -28,13 +28,13 @@ export class Lens {
   speed = 0;
   flash = 0;
 
-  constructor(private renderer: THREE.WebGLRenderer, private quality: "high" | "low") {
+  constructor(private renderer: THREE.WebGLRenderer, private quality: "high" | "low", samples: number) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.quad = new THREE.Mesh(g);
     this.quad.frustumCulled = false;
     this.scene.add(this.quad);
-    this.main = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.main = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples });
     if (quality === "high") this.main.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
 
     this.down = pass(
@@ -175,6 +175,24 @@ export class Lens {
     const half = () => new THREE.WebGLRenderTarget(Math.round(w / 2), Math.round(h / 2), { type: THREE.HalfFloatType, depthBuffer: false });
     this.softer = this.quality === "high" ? half() : null;
     this.soft = this.quality === "high" ? half() : null;
+  }
+
+  /**
+   * Shaders differ by what they are drawn into, so a scene has to be compiled
+   * against our own buffer. Without that it builds a full set nobody uses.
+   */
+  async compile(scene: THREE.Scene, camera: THREE.Camera) {
+    const { renderer } = this;
+    renderer.setRenderTarget(this.main);
+    const jobs = [renderer.compileAsync(scene, camera)];
+    for (const m of [this.down, this.upsample, this.bokeh, this.settle]) {
+      this.quad.material = m;
+      jobs.push(renderer.compileAsync(this.scene, this.camera));
+    }
+    renderer.setRenderTarget(null);
+    this.quad.material = this.grade;
+    jobs.push(renderer.compileAsync(this.scene, this.camera));
+    await Promise.all(jobs);
   }
 
   private draw(material: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) {

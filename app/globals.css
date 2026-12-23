@@ -173,6 +173,16 @@ html:is([data-senbon], [data-playing]) :is(main *, body > nav *) {
   transition: opacity 0.9s, visibility 0s;
 }
 
+/* Nothing to read, reach or scroll until the console has landed */
+html[data-boot] {
+  overflow: hidden;
+}
+
+html[data-boot] body > nav {
+  opacity: 0;
+  visibility: hidden;
+}
+
 html[data-locked] {
   overscroll-behavior: none;
 }

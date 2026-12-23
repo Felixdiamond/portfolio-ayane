@@ -1,7 +1,9 @@
 import * as THREE from "three";
+import { ARRIVAL, CLAP, arrival } from "./arrival";
+import { CENTRE, bootScale } from "./boot";
 import { on, type Button, type PartId } from "@/lib/bus";
 import { holdOf } from "@/lib/scroll";
-import { Board, PARTS, VIA } from "./board";
+import { Board } from "./board";
 import { Console } from "./console";
 import { Dust } from "./dust";
 import { Glass, GLASS_H, GLASS_W } from "./glass";
@@ -13,6 +15,7 @@ import { Lens } from "./post";
 import { Senbonzakura } from "./senbonzakura";
 import type { FromWorld, Layout, ToWorld } from "./protocol";
 import { COLS, ROWS, Screen } from "./screen";
+import { PARTS, VIA } from "./route";
 import { Sky } from "./sky";
 import { PANEL_Z, STOPS, type Stop } from "./stops";
 import { bindWear } from "./surface";
@@ -110,8 +113,22 @@ type Post = (m: FromWorld) => void;
 
 export async function createWorld(init: Init, post: Post) {
   const renderer = new THREE.WebGLRenderer({ canvas: init.canvas, antialias: false, alpha: false, powerPreference: "high-performance" });
-  const world = new World(init, post, renderer, studio(renderer), new Board(init.quality), new Console(init.quality));
+  // Some browsers draw this on the CPU when there is no GPU. Ask before spending ten seconds finding out
+  const gl = renderer.getContext();
+  let name = String(gl.getParameter(gl.RENDERER));
+  // Chrome and Safari only say who they are when asked this way; Firefox would rather you did not
+  if (name === "WebKit WebGL") name = String(gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
+  if (/swiftshader|llvmpipe|software|basic render/i.test(name)) throw new Error("no GPU here");
+  const env = studio(renderer);
+  post({ t: "step", step: "board" });
+  const board = new Board(init.quality);
+  post({ t: "step", step: "shell" });
+  const shell = new Console(init.quality);
+  const world = new World(init, post, renderer, env, board, shell);
+  post({ t: "step", step: "light" });
   await world.warm();
+  post({ t: "step", step: "rehearse" });
+  await world.rehearse();
   return world;
 }
 
@@ -126,13 +143,20 @@ export class World {
   private metal = new Metal();
   private name = new Name();
   private lens: Lens;
+  private samples = 4;
   private release: Senbonzakura;
   /** 0 on the page, 1 all the way into the game. */
   private play = 0;
   private inGame = false;
   private broken = 0;
   private brokenNow = 0;
+  /** The console has shut; from here on the page is live. */
   private landed = false;
+  private rehearsing = false;
+  /** Waiting behind the loading screen, or not. */
+  private go = false;
+  private pace = 1;
+  private clap = 0;
   private jolt = 0;
   private dust: Dust;
   private key = new THREE.DirectionalLight("#dcecf2", 1.4);
@@ -169,6 +193,7 @@ export class World {
   private lastCell = { x: -1, y: -1 };
   private sunAngle = -1;
   private v = { cam: new THREE.Vector3(), look: new THREE.Vector3(), up: new THREE.Vector3(), t: new THREE.Vector3() };
+  private inverse = new THREE.Matrix4();
   private skyA = new THREE.Color();
   private skyB = new THREE.Color();
   private dustColor = new THREE.Color();
@@ -193,12 +218,15 @@ export class World {
     this.dpr = this.maxDpr;
     renderer.toneMapping = THREE.NoToneMapping;
     // What you see through the shell is blurred by it anyway
-    renderer.transmissionResolutionScale = 0.6;
+    renderer.transmissionResolutionScale = 0.45;
+    // three draws that view into a buffer of its own, with as many samples as the canvas has: none. Pipelines
+    // belong to a sample count, so unless it matches ours, the driver builds every single one of them twice
+    renderer.capabilities.samples = this.samples;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.setClearColor(0x000000, 1);
-    this.lens = new Lens(renderer, init.quality);
+    this.lens = new Lens(renderer, init.quality, this.samples);
     this.dust = new Dust(high ? 900 : 420);
     this.release = new Senbonzakura(renderer, high);
     this.release.onPhase = (p) => this.tell("senbon", p);
@@ -273,15 +301,52 @@ export class World {
     this.relayout(init.layout);
   }
 
-  /** Compile everything before the first frame, so the first scroll never hitches. */
+  /** Compile everything at once, side by side. Left alone, each would wait its turn and hold up a frame. */
   async warm() {
     this.camera.position.set(0, 0, 25);
-    this.metal.mesh.visible = true;
-    await this.renderer.compileAsync(this.scene, this.camera);
-    this.metal.mesh.visible = false;
+    // The secret too: side by side it costs next to nothing here, and a dropped frame anywhere later
+    await Promise.all([this.lens.compile(this.scene, this.camera), this.lens.compile(this.release.scene, this.release.camera)]);
     this.renderer.shadowMap.needsUpdate = true;
-    // Not needed for the first frame, so do not hold it up
-    setTimeout(() => void this.release.warm(), 4000);
+  }
+
+  /**
+   * A compiled shader is still not a fast one: drivers finish the job the
+   * first time something is drawn. So play the film through once, behind the
+   * loading screen, and let every first time happen where nobody is looking.
+   */
+  async rehearse() {
+    const gl = this.renderer.getContext();
+    const pixel = new Uint8Array(4);
+    const y = this.scroll;
+    const draw = (at: number) => {
+      const t = performance.now();
+      this.scroll = this.lastScroll = at;
+      this.render(0);
+      // Wait for the GPU to really finish it
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return performance.now() - t;
+    };
+    this.rehearsing = true;
+    this.intro = 1;
+    // Middle of each scene, except the glass, which is worth seeing in mid-air
+    const scenes = this.table.map((r) => (r.from + r.to) / 2);
+    scenes.unshift(scenes[0]);
+    let began = 0;
+    for (let i = 0; i < scenes.length; i++) {
+      const ms = draw(scenes[i]);
+      began ||= performance.now();
+      // The first pass pays for compiling. If the second is this slow, there is no GPU behind it
+      if (i === 1 && ms > 350) throw new Error("rendering in software, too slow to be worth it");
+      this.post({ t: "step", step: "rehearse", part: (i + 1) / (scenes.length + 1) });
+      // Let messages through, and give up politely on slow phones: what is left will warm up as it is reached
+      await new Promise((r) => setTimeout(r));
+      if (performance.now() - began > 2000) break;
+    }
+    this.glass.heal();
+    this.screen.show("console");
+    this.scroll = this.lastScroll = y;
+    this.intro = 0;
+    this.rehearsing = false;
   }
 
   private tell(name: string, payload: unknown) {
@@ -296,6 +361,11 @@ export class World {
         break;
       case "layout":
         this.relayout(m.layout);
+        break;
+      case "go":
+        this.go = true;
+        if (!m.pull) this.intro = 1;
+        this.pace = m.brisk ? 1.5 : 1;
         break;
       case "move":
         this.aim(m.x, m.y);
@@ -312,7 +382,7 @@ export class World {
       case "down":
         this.aim(m.x, m.y);
         if (this.release.active) this.release.slash();
-        else this.down();
+        else if (this.landed) this.down();
         break;
       case "up":
         if (this.pressed) this.tell("release", this.pressed);
@@ -516,12 +586,21 @@ export class World {
     const still = this.calm;
     const time = performance.now() / 1000;
     const near = raw < 0.5 ? a : b;
-    if (near.id !== this.beat) {
+    if (near.id !== this.beat && !this.rehearsing) {
       this.beat = near.id;
       this.post({ t: "beat", id: near.id, ink: near.raw.ink, menu: near.raw.menu ?? near.raw.ink, heat: near.stop.heat });
     }
-    this.intro = still ? 1 : Math.min(1, this.intro + dt / 2.6);
-    const e0 = Math.pow(1 - this.intro, 3.4);
+    if (this.go) this.intro = still ? 1 : Math.min(1, this.intro + (dt * this.pace) / ARRIVAL);
+    const come = arrival(still ? 1 : this.intro);
+    if (this.go && !this.landed && this.intro >= CLAP) {
+      this.landed = true;
+      this.post({ t: "arrived" });
+      if (this.intro < 1) {
+        this.clap = 1;
+        this.name.shock(this.nameAt, this.w * 0.5, this.h * 0.5, 1.25);
+      }
+    }
+    this.clap = damp(this.clap, 0, 5.5, dt);
     const p = this.pointer;
     p.sx = damp(p.sx, still ? 0 : p.x, 4, dt);
     p.sy = damp(p.sy, still ? 0 : p.y, 4, dt);
@@ -550,19 +629,30 @@ export class World {
       cam.lerp(this.v.t.set(0, -0.36, near), into);
       look.lerp(this.v.t.set(0, -0.36, 0), into);
     }
+    const out = 1 - come.close;
+    if (come.close > 0 || come.pitch > 0) {
+      // The distance at which the board's copper covers exactly what the loading screen drew
+      const near = this.h / (2 * Math.tan((15 * Math.PI) / 180) * bootScale(this.w, this.h));
+      // Even steps in scale, not in distance, or it would seem to brake
+      const far = near * Math.pow(cam.distanceTo(look) / near, out) * (1 - come.pitch * 0.28);
+      const way = cam.sub(look).normalize().lerp(this.v.t.set(0, 0, 1), come.close).normalize();
+      way.applyAxisAngle(this.v.t.set(1, 0, 0), come.pitch * 1.02).applyAxisAngle(this.v.t.set(0, 0, 1), come.pitch * 0.42);
+      look.lerp(this.v.t.set(CENTRE.x, CENTRE.y, BOARD_Z + 0.006), come.close);
+      cam.multiplyScalar(far).add(look);
+    }
     const reach = cam.distanceTo(look);
     this.camera.up.copy(head);
     this.camera.position.copy(cam);
     this.camera.lookAt(look);
-    this.camera.translateX((p.sx * 0.035 * (1 - into * 0.8) + Math.sin(time * 0.31) * 0.014 * sway) * reach);
-    this.camera.translateY((p.sy * 0.025 + Math.sin(time * 0.23 + 1) * 0.009 * sway) * reach);
+    this.camera.translateX((p.sx * 0.035 * (1 - into * 0.8) + Math.sin(time * 0.31) * 0.014 * sway) * reach * out);
+    this.camera.translateY((p.sy * 0.025 + Math.sin(time * 0.23 + 1) * 0.009 * sway) * reach * out);
     this.jolt = Math.max(0, this.jolt - dt * 2.6);
-    const kick = this.board.recoil * 0.05 + this.jolt * this.jolt * 0.22 * into;
-    if (kick > 0) this.camera.translateX((Math.random() - 0.5) * kick);
+    const kick = this.board.recoil * 0.05 + this.jolt * this.jolt * 0.22 * into + this.clap * this.clap * 0.32;
+    if (kick > 0.0005) this.camera.translateX((Math.random() - 0.5) * kick);
     this.camera.lookAt(look);
-    this.camera.fov = mix("fov");
-    const sx = (lerp(lerp(s.shift[0], e.shift[0], k), lerp(s.tall.shift[0], e.tall.shift[0], k), portrait)) * (1 - into);
-    const sy = (lerp(lerp(s.shift[1], e.shift[1], k), lerp(s.tall.shift[1], e.tall.shift[1], k), portrait)) * (1 - into);
+    this.camera.fov = lerp(mix("fov"), 30, come.close);
+    const sx = (lerp(lerp(s.shift[0], e.shift[0], k), lerp(s.tall.shift[0], e.tall.shift[0], k), portrait)) * (1 - into) * out;
+    const sy = (lerp(lerp(s.shift[1], e.shift[1], k), lerp(s.tall.shift[1], e.tall.shift[1], k), portrait)) * (1 - into) * out;
     this.camera.setViewOffset(this.w, this.h, -sx * this.w, sy * this.h, this.w, this.h);
 
     /* Console */
@@ -571,51 +661,56 @@ export class World {
     const shell = mix("shell");
     const idle = still ? 0 : (1 - ramp(shatter, 0, 0.4)) * (1 - explode);
     this.rig.rotation.set(
-      lerp(s.turn[0], e.turn[0], k) - p.sy * 0.14 * idle + Math.sin(time * 0.7) * 0.02 * idle + e0 * 0.7,
-      lerp(s.turn[1], e.turn[1], k) + p.sx * 0.26 * idle + Math.sin(time * 0.5) * 0.03 * idle - e0 * 2.2,
-      lerp(s.turn[2], e.turn[2], k) + Math.sin(time * 0.43) * 0.012 * idle
+      (lerp(s.turn[0], e.turn[0], k) - p.sy * 0.14 * idle + Math.sin(time * 0.7) * 0.02 * idle) * out + this.clap * 0.1,
+      (lerp(s.turn[1], e.turn[1], k) + p.sx * 0.26 * idle + Math.sin(time * 0.5) * 0.03 * idle) * out,
+      (lerp(s.turn[2], e.turn[2], k) + Math.sin(time * 0.43) * 0.012 * idle) * out
     );
-    this.rig.position.y = Math.sin(time * 0.9) * 0.14 * idle * (1 - into);
+    this.rig.position.y = Math.sin(time * 0.9) * 0.14 * idle * (1 - into) * out;
+    this.rig.position.z = -this.clap * 1.1;
     if (into > 0) {
       // Square up to the player, and lean into the turns
       this.rig.rotation.set(lerp(this.rig.rotation.x, 0, into), lerp(this.rig.rotation.y, game.lean * 0.1, into), lerp(this.rig.rotation.z, -game.lean * 0.045, into));
     }
     const pixels = mix("pixels");
-    this.shell.setVisible(shell, pixels, shell > 0.4);
-    this.shell.update(dt, explode, time, e0, this.intro);
+    this.rig.updateMatrix();
+    const eye = this.v.t.copy(cam).applyMatrix4(this.inverse.copy(this.rig.matrix).invert());
+    this.shell.update(dt, explode, time, come, eye, still ? 1 : this.intro);
+    this.shell.setVisible(shell, come.swarm < 1 ? pixels : 0, shell > 0.4, come.plate);
     // Leaving the shells behind: they slide out along their own axis
     const leave = 1 - shell;
     this.shell.front.position.z += leave * leave * 16;
     this.shell.back.position.z -= leave * leave * 16;
     this.shell.panel.position.z = explode * PANEL_Z + (1 - pixels) * 7;
-    this.shell.panel.position.y = e0 * 24;
     const boardUp = mix("board");
     this.board.group.visible = boardUp > 0.02;
     this.board.group.position.z = BOARD_Z - explode * 2.1 - (1 - boardUp) * 9;
-    this.board.group.position.y = -e0 * 26;
-    this.board.group.rotation.z = e0 * 1.6;
-    this.board.update(dt, mix("sun") > 0.2, Math.max(explode, 1 - shell), (id) => lerp(up(a.id, id), up(b.id, id), k));
-    this.shell.drape(this.shell.panel.position.z, this.board.group.position.z, shell > 0.02 && this.intro > 0.86);
-    const lit = ramp(this.intro, 0.72, 1);
+    this.board.wake(come.charge, come.wave, come.surge);
+    this.board.update(dt, mix("sun") > 0.2 && !this.rehearsing, Math.max(explode, 1 - shell, come.room), (id) => lerp(up(a.id, id), up(b.id, id), k) * come.stand(Math.abs(PARTS[id as PartId][0] - CENTRE.x) / 6));
+    this.shell.drape(this.shell.panel.position.z, this.board.group.position.z, shell > 0.02 && come.front === 0);
+    const { lit, dawn } = come;
     // Only while it is shut in: with the case open it shows up as a hot spot on bare glass
     this.ember.intensity = shell * lit * Math.pow(1 - explode, 2) * (24 + Math.sin(time * 1.9) * 2.5 + Math.sin(time * 5.3) * 1.2);
     this.ember.position.set(Math.sin(time * 0.37) * 3.4, -0.6, this.board.group.position.z + 0.4);
+    if (come.surge > 0) {
+      // The surge lights the board it runs through
+      this.ember.intensity = come.surge * 20;
+      this.ember.position.set(CENTRE.x, CENTRE.y, BOARD_Z + 1.5 + come.wave * 0.12);
+    }
     this.oled.intensity = lit * mix("glow") * shell * 5;
     this.oled.position.z = this.shell.panel.position.z + 1.1;
 
     /* Name: behind the console, so the shell refracts it */
     this.name.group.visible = a.id === "hero";
     if (this.name.group.visible) {
-      if (!this.landed && this.intro > 0.6) {
-        this.landed = true;
-        if (!still) this.name.shock(this.nameAt, this.w * 0.52, this.h * 0.5, 1);
-      }
       const view = { w: this.w, h: this.h, shiftX: sx * this.w, shiftY: sy * this.h, depth: reach + 7 };
-      this.name.update(this.nameAt, this.camera, view, { x: p.px, y: p.py, on: p.inside && !still && !this.inGame }, into, this.nameColor, dt);
+      this.name.update(this.nameAt, this.camera, view, { x: p.px, y: p.py, on: p.inside && !still && !this.inGame && this.landed }, Math.max(into, come.name), this.nameColor, dt);
     }
 
     /* Glass */
-    if (shatter > 0.02 && !this.glass.hits.length) this.crack(0.9, 0.35);
+    if (shatter > 0.02 && !this.glass.hits.length) {
+      if (this.rehearsing) this.glass.hit(0.9, 0.35);
+      else this.crack(0.9, 0.35);
+    }
     const g = this.glass.uniforms;
     this.brokenNow = damp(this.brokenNow, this.broken, this.broken > 0 ? 2.4 : 9, dt);
     g.uBreak.value = Math.max(ramp(shatter, 0.03, 1) * 1.02, this.brokenNow);
@@ -623,8 +718,8 @@ export class World {
     g.uTime.value = still ? 0 : time;
     g.uPointer.value.set(p.sx, p.sy);
     g.uDay.value = 1 - ramp(shatter, 0.86, 1);
-    this.glass.mesh.visible = shatter < 0.995 && this.intro > 0.5;
-    this.glass.mesh.position.z = 0.2 + Math.pow(1 - clamp((this.intro - 0.5) / 0.42), 2.4) * 5;
+    this.glass.mesh.visible = shatter < 0.995 && come.glass < 1;
+    this.glass.mesh.position.z = 0.2 + come.glass * 6;
 
     /* Pixels */
     const f = this.field.uniforms;
@@ -633,7 +728,8 @@ export class World {
     f.uGlow.value = mix("glow");
     // Between projects the display bursts and rebuilds itself as the next one
     const swap = !still && s.lift > 0.2 && e.lift > 0.2 && s.shell + e.shell === 0 ? Math.sin(k * Math.PI) : 0;
-    f.uOpen.value = mix("open") + swap * 0.62;
+    f.uOpen.value = mix("open") + swap * 0.62 + come.swarm * 0.8;
+    f.uShy.value = come.swarm > 0 ? 1 : 0;
     f.uTint.value = mix("tint");
     blend(f.uOff.value, s.offC, e.offC, k);
     f.uOn.value.copy(s.onC).lerp(e.onC, k);
@@ -647,14 +743,14 @@ export class World {
       if (speed > 0.4) this.field.splash(cell.x, cell.y, Math.min(0.12, speed * 0.018), 2.6);
     }
     this.lastCell = cell ?? { x: -1, y: -1 };
-    if (this.shell.panel.visible && this.intro > 0.72) this.field.update(this.screen.tick(dt), dt, near.stop.lift < 0.05 ? 60 : 9);
+    if (this.shell.panel.visible) this.field.update(this.screen.tick(dt), dt, near.stop.lift < 0.05 ? 60 : 9);
 
     /* Light and sky */
     const sun = mix("sun");
     this.sun.intensity = sun * 3.4;
-    this.key.intensity = lerp(1.1, 0.25, sun);
-    this.sky.intensity = lerp(0.35, 0.5, sun);
-    this.scene.environmentIntensity = lerp(1, 0.7, sun);
+    this.key.intensity = lerp(1.1, 0.25, sun) * dawn * (1 - come.pitch * 0.55);
+    this.sky.intensity = lerp(0.35, 0.5, sun) * dawn;
+    this.scene.environmentIntensity = lerp(1, 0.7, sun) * dawn;
     // The sun hangs just past the subject, a little to the left, wherever the camera is looking
     const bearing = Math.atan2(look.y - cam.y, look.x - cam.x) + lerp(0.1, -0.04, portrait);
     if (sun > 0.02) {
@@ -676,12 +772,14 @@ export class World {
       this.skyB.lerp(this.v2.copy(this.palette[1]).multiplyScalar(0.3), this.paletteMix);
       f.uOff.value.lerp(this.v2.copy(this.palette[0]).multiplyScalar(0.5), this.paletteMix);
     }
+    this.skyA.multiplyScalar(dawn);
+    this.skyB.multiplyScalar(dawn);
     this.camera.updateMatrixWorld();
     const u = this.backdrop.uniforms;
     u.uSkyA.value.copy(this.skyA);
     u.uSkyB.value.copy(this.skyB);
     u.uTime.value = still ? 0 : time;
-    u.uHalo.value = mix("halo") * lerp(0.35, 1, lit);
+    u.uHalo.value = mix("halo") * dawn * lerp(0.6, 1, lit);
     const heat = Math.max(mix("heat"), run * 0.9);
     temper(heat, u.uLampA.value).multiplyScalar(lerp(0.4, 0.3, heat));
     temper(clamp(heat * 0.35 + 0.72), u.uLampB.value).multiplyScalar(0.55);
@@ -712,7 +810,7 @@ export class World {
     const storm = still ? 0 : ramp(this.storm, 0, 0.35);
     this.gust += dt * storm * 14;
     temper(clamp(mix("heat") * 0.8), this.dustColor).lerp(PETAL, storm);
-    this.dust.update((still ? 0 : time) + this.gust, this.camera, this.h * this.dpr, reach, this.dustColor, Math.max((0.7 - mix("metal") * 0.7) * this.intro, storm));
+    this.dust.update((still ? 0 : time) + this.gust, this.camera, this.h * this.dpr, reach, this.dustColor, Math.max((0.7 - mix("metal") * 0.7) * dawn, storm));
     this.dust.uniforms.uStorm.value = storm;
     (this.dust.points.material as THREE.Material).depthTest = storm === 0;
     this.dust.points.visible = near.id !== "shell" || storm > 0;
@@ -720,7 +818,7 @@ export class World {
     this.scene.updateMatrixWorld();
     this.field.syncNormals(this.camera);
     this.lens.focus.distance = reach;
-    this.lens.focus.strength = mix("dof");
+    this.lens.focus.strength = Math.max(mix("dof"), come.pitch * 0.9);
     this.lens.speed = still ? 0 : this.speed;
     this.lens.render(this.scene, this.camera, still ? 0 : time);
   }

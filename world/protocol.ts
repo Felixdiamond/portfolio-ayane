@@ -1,3 +1,4 @@
+import type { StepId } from "./boot";
 import type { Stop } from "./stops";
 
 /** What the page knows and the world needs. Plain numbers and strings, so it can cross a thread. */
@@ -32,11 +33,17 @@ export type ToWorld =
   | { t: "down"; x: number; y: number }
   | { t: "up" }
   | { t: "sleep"; asleep: boolean }
+  /** The loading screen is full. `pull` out of it, or just be there. `brisk` for those who have seen it. */
+  | { t: "go"; pull: boolean; brisk: boolean }
   | { t: "event"; name: string; payload: unknown }
   | { t: "probe" };
 
 export type FromWorld =
+  | { t: "step"; step: StepId; part?: number }
+  /** Everything is compiled, uploaded and has been drawn once. */
   | { t: "ready" }
+  /** The console is in one piece. */
+  | { t: "arrived" }
   | { t: "failed"; reason: string }
   | { t: "beat"; id: string; ink: Stop["ink"]; menu: Stop["ink"]; heat: number }
   | { t: "cursor"; pointer: boolean }

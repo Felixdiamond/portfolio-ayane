@@ -1,5 +1,5 @@
 import type { ProgramId } from "./screen";
-import { PARTS, VIA } from "./board";
+import { PARTS, VIA } from "./route";
 
 type V3 = [number, number, number];
 

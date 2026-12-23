@@ -4,6 +4,7 @@ import type { FromWorld, ToWorld } from "./protocol";
 
 const post = (m: FromWorld) => (self as unknown as Worker).postMessage(m);
 let world: World | null = null;
+post({ t: "step", step: "type" });
 const early: ToWorld[] = [];
 
 function handle(m: ToWorld) {

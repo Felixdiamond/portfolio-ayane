@@ -1,3 +1,4 @@
+import Boot from "@/components/Boot";
 import Contact from "@/components/Contact";
 import Hero from "@/components/Hero";
 import Lab from "@/components/Lab";
@@ -14,6 +15,7 @@ import World from "@/components/World";
 export default function Home() {
   return (
     <>
+      <Boot />
       <Nav />
       <World />
       <Scroll />

@@ -99,7 +99,7 @@ export default function Scroll() {
     const offPlay = on("play", (go) => void (inGame = go));
     const typing = (e: KeyboardEvent) => (e.target as HTMLElement).closest?.("input, textarea, [contenteditable]");
     const down = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || typing(e) || document.documentElement.dataset.boot) return;
       if (!inGame) {
         // At the surface, A means A, whatever happens to have focus
         const key = e.key.toLowerCase();

@@ -76,7 +76,17 @@
 }
 
 .foot > * {
-  transition: opacity 0.5s;
+  transition: opacity 0.5s, translate 1s var(--out);
+}
+
+/* The last thing to arrive, once there is something to read it next to */
+:global(html[data-boot]) .foot > * {
+  opacity: 0;
+  translate: 0 1.75rem;
+}
+
+:global(html:not([data-boot])) .foot > .actions {
+  transition-delay: 0.12s;
 }
 
 /* The glass opens and the name slides apart like a door. */

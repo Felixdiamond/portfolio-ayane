@@ -27,11 +27,26 @@ To add a scene: add a row, add a `<Beat stop="name">`.
 
 `heat` (0 to 1) is the whole palette. Lamps, blocks, dust and sound all take their colour from it.
 
+### The loading screen
+
+Scrolling takes the console apart, from glass to copper. Loading puts it together, from copper to glass: the first thing
+you see is its circuit board routing itself outwards from the bridge chip, and the last is the glass landing on top.
+
+`world/route.ts` lays out the board. It is seeded maths and nothing else, so the page and the worker always agree on it.
+`components/boot.inline.ts` travels inside the HTML and draws that board flat before any script has loaded, one trace at a
+time. The worker reports each step as it really begins (`world/boot.ts`), and that is what lets more traces go. When the
+last one is down, the 3D board is already underneath at the one distance where every trace lines up, so the flat one can be
+taken away. `world/arrival.ts` is what happens next.
+
+Before that, `rehearse()` draws every scene once where nobody can see, because a GPU only finishes building a shader the
+first time it is used. Two rules keep that short: compile against the buffer you will draw into (`Lens.compile`), and put
+numbers in uniforms, not in shader source, so materials can share programs (`surface.ts`).
+
 ### The parts
 
 - `screen.ts` draws the 128x64 display with Canvas 2D: colour is a block's colour, alpha is its height. `pixels.ts` turns that into 8,192 blocks.
 - `descent.ts` is the game. It knows nothing about rendering or input, so it can be simulated headlessly to tune difficulty.
-- `board.ts` routes its own traces from a seed. `surface.ts` adds the wear.
+- `board.ts` builds the board that `route.ts` laid out. `surface.ts` adds the wear.
 - `post.ts` is the lens: bloom, depth of field, grain.
 - `senbonzakura.ts` is a secret.
 

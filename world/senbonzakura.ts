@@ -503,11 +503,6 @@ export class Senbonzakura {
     this.sky.uAspect.value = aspect;
   }
 
-  /** Build every pipeline while nobody is looking. */
-  async warm() {
-    await this.renderer.compileAsync(this.scene, this.camera);
-  }
-
   start() {
     this.active = true;
     this.time = 0;

@@ -4,39 +4,12 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PartId } from "@/lib/bus";
 import { makeCanvas, type Ctx } from "./canvas";
 import { clamp, damp, lerp, rng, smooth } from "./math";
+import { BOARD_H, BOARD_W, KEEPOUT, LABELS, PARTS, TRACE, VIA, lanesOf, offset, routeBoard, type V2 } from "./route";
+import { CENTRE } from "./boot";
 import { weather } from "./surface";
 import { roundedShape } from "./console";
 
-export const BOARD_W = 11.8;
-export const BOARD_H = 5.4;
-/** The plated hole the camera falls through at the end of the tour. */
-export const VIA = { x: 5.15, y: -1.95, r: 0.36 };
-
-type V2 = [number, number];
 type MatName = "epoxy" | "metal" | "gold" | "copper" | "white" | "sleeve" | "tan" | "green" | "steel" | "soil" | "lid";
-
-/** Where each part stands. The tour runs left to right. */
-export const PARTS: Record<PartId, V2> = {
-  deck: [-4.55, 0.35],
-  fan: [-2.65, 0.3],
-  plant: [-0.8, 0.35],
-  bridge: [1.05, 0.35],
-  coil: [2.85, 0.3],
-  adder: [4.55, 0.35],
-};
-
-const KEEPOUT: [number, number, number, number][] = [
-  [-4.55, 0.35, 1.35, 1.95],
-  [-2.65, 0.3, 1.45, 1.3],
-  [-0.8, 0.35, 1.0, 1.0],
-  [1.05, 0.35, 1.5, 1.5],
-  [2.85, 0.3, 1.0, 2.5],
-  [4.55, 0.35, 1.5, 1.7],
-  [VIA.x, VIA.y, 1.0, 1.0],
-  [-5.2, 2.05, 0.8, 0.8],
-  [5.2, 2.05, 0.8, 0.8],
-  [-5.2, -2.0, 0.8, 0.8],
-];
 
 class Kit {
   private parts = new Map<MatName, THREE.BufferGeometry[]>();
@@ -65,25 +38,6 @@ const cyl = (r: number, h: number, seg = 28) => new THREE.CylinderGeometry(r, r,
 
 /* ---------------------------------------------------------------- routing */
 
-/** Offset a polyline sideways, mitring the corners, so a bus bends like a bus. */
-function offset(path: V2[], d: number): V2[] {
-  return path.map((p, i) => {
-    const a = path[Math.max(0, i - 1)];
-    const b = path[Math.min(path.length - 1, i + 1)];
-    const inX = i ? p[0] - a[0] : b[0] - p[0];
-    const inY = i ? p[1] - a[1] : b[1] - p[1];
-    const outX = i < path.length - 1 ? b[0] - p[0] : inX;
-    const outY = i < path.length - 1 ? b[1] - p[1] : inY;
-    const l1 = Math.hypot(inX, inY) || 1;
-    const l2 = Math.hypot(outX, outY) || 1;
-    const n1: V2 = [-inY / l1, inX / l1];
-    const n2: V2 = [-outY / l2, outX / l2];
-    // Clamped, so a hairpin turn cannot throw a spike across the board
-    const k = Math.max(0.55, 1 + n1[0] * n2[0] + n1[1] * n2[1]);
-    return [p[0] + ((n1[0] + n2[0]) * d) / k, p[1] + ((n1[1] + n2[1]) * d) / k];
-  });
-}
-
 function ribbon(path: V2[], width: number, z: number, seed: number, out: { pos: number[]; len: number[] }) {
   const l = offset(path, width / 2);
   const r = offset(path, -width / 2);
@@ -111,130 +65,6 @@ function ring(x: number, y: number, r0: number, r1: number, z: number, out: { po
       out.len.push(0, -1);
     }
   }
-}
-
-/** Random-walk autorouter: 45 degree bends, real clearance, ends in vias. */
-function routeBoard(density: number) {
-  const random = rng(20);
-  const cell = 0.05;
-  const gw = Math.ceil(BOARD_W / cell);
-  const gh = Math.ceil(BOARD_H / cell);
-  const taken = new Uint8Array(gw * gh);
-  const at = (x: number, y: number) => {
-    const i = Math.floor((x + BOARD_W / 2) / cell);
-    const j = Math.floor((y + BOARD_H / 2) / cell);
-    return i < 3 || j < 3 || i >= gw - 3 || j >= gh - 3 ? -1 : j * gw + i;
-  };
-  for (const [x, y, w, h] of KEEPOUT) {
-    for (let u = x - w / 2; u <= x + w / 2; u += cell) {
-      for (let v = y - h / 2; v <= y + h / 2; v += cell) {
-        const i = at(u, v);
-        if (i >= 0) taken[i] = 1;
-      }
-    }
-  }
-  const free = (x: number, y: number, r: number, own: Set<number>) => {
-    for (let u = -r; u <= r + 1e-6; u += cell) {
-      for (let v = -r; v <= r + 1e-6; v += cell) {
-        const i = at(x + u, y + v);
-        if (i < 0 || (taken[i] && !own.has(i))) return false;
-      }
-    }
-    return true;
-  };
-
-  const traces = { pos: [] as number[], len: [] as number[] };
-  const buried: V2[][] = [];
-  const bare: V2[][] = [];
-  const spots: V2[] = [];
-  const LANE = 0.072;
-  for (let n = 0; n < density; n++) {
-    const lanes = random() < 0.35 ? 1 : 2 + Math.floor(random() * 5);
-    const reach = (lanes * LANE) / 2 + 0.045;
-    let x = (random() - 0.5) * BOARD_W;
-    let y = (random() - 0.5) * BOARD_H;
-    // Most buses leave from a part
-    if (random() < 0.6) {
-      const k = KEEPOUT[Math.floor(random() * 6)];
-      const side = random() < 0.5 ? -1 : 1;
-      if (random() < 0.5) {
-        x = k[0] + side * (k[2] / 2 + reach + 0.05);
-        y = k[1] + (random() - 0.5) * k[3] * 0.7;
-      } else {
-        x = k[0] + (random() - 0.5) * k[2] * 0.7;
-        y = k[1] + side * (k[3] / 2 + reach + 0.05);
-      }
-    }
-    let dir = Math.floor(random() * 8);
-    let heading = dir;
-    const own = new Set<number>();
-    if (!free(x, y, reach, own)) continue;
-    const path: V2[] = [[x, y]];
-    const cells: number[] = [];
-    let total = 0;
-    for (let seg = 0; seg < 9; seg++) {
-      const want = 0.35 + random() * 1.9;
-      const a = (dir * Math.PI) / 4;
-      let went = 0;
-      while (went < want) {
-        const nx = x + Math.cos(a) * cell;
-        const ny = y + Math.sin(a) * cell;
-        if (!free(nx, ny, reach, own)) break;
-        x = nx;
-        y = ny;
-        went += cell;
-        for (let u = -reach; u <= reach; u += cell) {
-          for (let v = -reach; v <= reach; v += cell) {
-            const i = at(x + u, y + v);
-            if (i >= 0) {
-              own.add(i);
-              cells.push(i);
-            }
-          }
-        }
-      }
-      if (went > lanes * LANE * 0.6 + 0.08) {
-        path.push([x, y]);
-        total += went;
-        heading = dir;
-      } else if (seg > 0 && went > 0) {
-        const last = path[path.length - 1];
-        x = last[0];
-        y = last[1];
-      }
-      // Only ever 45 degrees off the last real segment: hairpins do not exist on a board
-      dir = (heading + (random() < 0.5 ? 1 : 7)) % 8;
-    }
-    if (path.length < 2 || total < 0.7) continue;
-    for (const i of cells) taken[i] = 1;
-    const seed = random();
-    // Some copper is left bare; the rest runs under the mask
-    const exposed = random() < 0.5;
-    for (let l = 0; l < lanes; l++) {
-      const lane = offset(path, (l - (lanes - 1) / 2) * LANE);
-      (exposed ? bare : buried).push(lane);
-      if (!exposed) {
-        for (const end of [lane[0], lane[lane.length - 1]]) ring(end[0], end[1], 0.013, 0.03, 0.008, traces);
-        continue;
-      }
-      ribbon(lane, 0.031, 0.006, seed + l * 0.037, traces);
-      for (const end of [lane[0], lane[lane.length - 1]]) ring(end[0], end[1], 0.013, 0.033, 0.008, traces);
-    }
-  }
-  // Leftover room is where the small parts go
-  for (let n = 0; n < 900 && spots.length < 120; n++) {
-    const x = (random() - 0.5) * (BOARD_W - 0.6);
-    const y = (random() - 0.5) * (BOARD_H - 0.6);
-    if (!free(x, y, 0.13, new Set())) continue;
-    spots.push([x, y]);
-    for (let u = -0.2; u <= 0.2; u += cell) {
-      for (let v = -0.2; v <= 0.2; v += cell) {
-        const i = at(x + u, y + v);
-        if (i >= 0) taken[i] = 1;
-      }
-    }
-  }
-  return { traces, spots, buried, bare };
 }
 
 /* ------------------------------------------------------------------ mask */
@@ -415,7 +245,14 @@ function silkscreen(labels: { text: string; x: number; y: number; size: number; 
 export class Board {
   readonly group = new THREE.Group();
   readonly targets: THREE.Mesh[] = [];
-  private traceUniforms = { uTime: { value: 0 }, uPower: { value: 0.25 } };
+  private traceUniforms = {
+    uTime: { value: 0 },
+    uPower: { value: 0.25 },
+    /** 1 while the copper glows evenly, as the loading screen drew it. */
+    uCharge: { value: 0 },
+    /** The first current: x, y, how far it has got, how strong. */
+    uSurge: { value: new THREE.Vector4(CENTRE.x, CENTRE.y, 0, 0) },
+  };
   /** Tall parts ride their own lifts: up when the camera is there, down inside the board when it is not. */
   private lifts = {} as Record<PartId, THREE.Group>;
   private raised = {} as Record<PartId, number>;
@@ -484,7 +321,17 @@ export class Board {
     }
     const slab = new THREE.ExtrudeGeometry(outline, { depth: 0.16, bevelEnabled: false, curveSegments: 40 });
     slab.translate(0, 0, -0.16);
-    const { traces, spots, buried, bare } = routeBoard(quality === "high" ? 520 : 340);
+    const { buses, spots } = routeBoard();
+    const traces = { pos: [] as number[], len: [] as number[] };
+    const buried: V2[][] = [];
+    const bare: V2[][] = [];
+    for (const bus of buses) {
+      lanesOf(bus).forEach((lane, l) => {
+        (bus.bare ? bare : buried).push(lane);
+        if (bus.bare) ribbon(lane, TRACE, 0.006, bus.seed + l * 0.037, traces);
+        for (const end of [lane[0], lane[lane.length - 1]]) ring(end[0], end[1], 0.013, bus.bare ? 0.033 : 0.03, 0.008, traces);
+      });
+    }
     const mask = paintMask(buried, bare, spots, quality === "high" ? 4096 : 2048);
     mats.green = weather(
       new THREE.MeshPhysicalMaterial({ map: mask.map, bumpMap: mask.height, bumpScale: 0.6, roughness: 0.58, specularIntensity: 0.4, clearcoat: 0.3, clearcoatRoughness: 0.3 }),
@@ -508,7 +355,7 @@ export class Board {
       Object.assign(s.uniforms, this.traceUniforms);
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aLen; varying vec2 vLen;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLen = aLen;");
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec2 vLen; uniform float uTime; uniform float uPower;")
+        .replace("#include <common>", "#include <common>\nvarying vec2 vLen; uniform float uTime; uniform float uPower; uniform float uCharge; uniform vec4 uSurge;")
         .replace(
           "#include <emissivemap_fragment>",
           `#include <emissivemap_fragment>
@@ -516,7 +363,12 @@ export class Board {
             float p = fract(vLen.x * 0.16 - uTime * (0.16 + fract(vLen.y * 7.3) * 0.16) + vLen.y * 9.0);
             float head = smoothstep(0.86, 0.995, p) * smoothstep(1.0, 0.995, p);
             float tail = smoothstep(0.35, 0.99, p) * step(p, 0.99);
-            totalEmissiveRadiance += vec3(1.0, 0.34, 0.09) * (head * 9.0 + tail * tail * 0.9 + 0.05) * uPower;
+            totalEmissiveRadiance += vec3(1.0, 0.34, 0.09) * (head * 9.0 + tail * tail * 0.9 + 0.05) * uPower * (1.0 - uCharge);
+          }
+          if (uCharge > 0.0) totalEmissiveRadiance += vec3(1.18, 0.268, 0.066) * (0.5 + 0.5 * fract(vLen.y * 13.7)) * uCharge;
+          if (uSurge.w > 0.0) {
+            float gap = distance(vWear.xy, uSurge.xy) - uSurge.z;
+            totalEmissiveRadiance += vec3(1.0, 0.62, 0.34) * exp(-gap * gap * (gap > 0.0 ? 40.0 : 1.6)) * uSurge.w * 7.0;
           }`
         );
     };
@@ -548,17 +400,7 @@ export class Board {
     ]));
 
     this.group.add(
-      silkscreen([
-        { text: "U1 ESP32-S3", x: -4.55, y: -0.86, size: 0.15 },
-        { text: "U2 TINY ML", x: -2.65, y: -0.66, size: 0.15 },
-        { text: "U3 PLANT LINK", x: -0.8, y: -0.5, size: 0.15 },
-        { text: "U4 PAD BRIDGE", x: 1.05, y: -0.72, size: 0.15 },
-        { text: "U5 COIL GUN", x: 2.85, y: -1.16, size: 0.15 },
-        { text: "U6 1-BIT CPU", x: 4.55, y: -0.72, size: 0.15 },
-        { text: "AYANE-01", x: -3.4, y: -2.25, size: 0.3 },
-        { text: "FELIX DAWODU  LAGOS", x: 0.2, y: -2.27, size: 0.15 },
-        { text: "GND", x: 4.35, y: -2.1, size: 0.15 },
-      ])
+      silkscreen(LABELS)
     );
 
     const ghost = new THREE.MeshBasicMaterial({ visible: false });
@@ -859,6 +701,19 @@ export class Board {
         break;
     }
   }
+
+  /** Before the power comes on, and as it does. */
+  wake(charge: number, wave: number, surge: number) {
+    this.traceUniforms.uCharge.value = charge;
+    this.traceUniforms.uSurge.value.z = wave;
+    this.traceUniforms.uSurge.value.w = surge;
+    this.leds.power.emissiveIntensity = 6 * (1 - charge);
+    if (charge > 0) this.leds.sum.emissiveIntensity = this.leds.carry.emissiveIntensity = 0;
+    else if (this.dark) this.updateAdder();
+    this.dark = charge > 0;
+  }
+
+  private dark = false;
 
   private updateAdder() {
     const n = this.bits.filter(Boolean).length;

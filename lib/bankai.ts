@@ -10,7 +10,7 @@ let running = false;
  * gets cut: the slit widens along the stroke, and the night is behind it.
  */
 export function bankai() {
-  if (running) return;
+  if (running || root.dataset.boot) return;
   running = true;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches || root.dataset.world !== "on";
   navigator.vibrate?.([14, 60, 30]);

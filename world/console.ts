@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import type { Button } from "@/lib/bus";
 import { makeCanvas } from "./canvas";
+import type { Arrival } from "./arrival";
 import { damp } from "./math";
 import { weather } from "./surface";
 import { GLASS_H, GLASS_W } from "./glass";
@@ -51,6 +52,7 @@ export class Console {
   private held = new Set<Button>();
   private ribbon!: THREE.Mesh;
   private plate: THREE.Mesh;
+  private arriving = { front: true, back: true };
 
   constructor(quality: "high" | "low") {
     const shell = this.shellMaterial(quality);
@@ -316,28 +318,32 @@ export class Console {
     this.held.delete(b);
   }
 
-  /** e runs 1 to 0 as the console puts itself together; t is the same clock, 0 to 1. */
-  update(dt: number, explode: number, time: number, e: number, t: number) {
+  /** `eye` is where the camera is, seen from in here; `t` is the arrival's clock, 0 to 1. */
+  update(dt: number, explode: number, time: number, a: Arrival, eye: THREE.Vector3, t: number) {
     const tilt = (a: Button, b: Button) => (Number(this.held.has(a)) - Number(this.held.has(b))) * 0.13;
     this.dpad.rotation.y = damp(this.dpad.rotation.y, tilt("right", "left"), 22, dt);
     this.dpad.rotation.x = damp(this.dpad.rotation.x, tilt("down", "up"), 22, dt);
     this.keys.forEach((mesh, id) => {
       mesh.position.z = damp(mesh.position.z, this.held.has(id) ? -0.08 : 0.06, 26, dt);
-      mesh.scale.setScalar(pop(t, id === "b" ? 0.62 : 0.7));
+      mesh.scale.setScalar(pop(t, id === "b" ? 0.6 : 0.64));
     });
-    this.dpad.scale.setScalar(pop(t, 0.54));
+    this.dpad.scale.setScalar(pop(t, 0.56));
     const hover = explode * 0.07;
-    this.front.position.set(-e * 34, Math.sin(time * 0.8) * hover + e * 4, explode * 4.6 + e * 5);
-    this.back.position.set(e * 40, Math.sin(time * 0.8 + 2.2) * hover - e * 5, -explode * 5.2 - e * 6);
-    this.front.rotation.set(e * 1.2, e * 1.8, e * 1.1);
-    this.back.rotation.set(-e * 0.9, -e * 1.6, -e * 1.2);
-    this.panel.rotation.set(e * 2.4, 0, e * -1.6);
+    this.front.position.set(0, Math.sin(time * 0.8) * hover, explode * 4.6);
+    this.back.position.set(0, Math.sin(time * 0.8 + 2.2) * hover, -explode * 5.2 - a.back * 30);
+    this.back.rotation.set(a.back * 0.5, a.back * -0.9, a.back * 0.35);
+    // The faceplate comes from behind the camera, along its line of sight: you are pulled out through the window
+    if (a.front > 0) this.front.position.addScaledVector(eye, a.front * (1 + 3 / eye.length()));
+    this.arriving = { front: a.front < 1, back: a.back < 1 };
   }
 
   /** Shells leave the stage before the camera goes inside. */
-  setVisible(shell: number, panel: number, plate: boolean) {
-    this.front.visible = this.back.visible = shell > 0.01;
+  setVisible(shell: number, panel: number, plate: boolean, opened = 1) {
+    this.front.visible = shell > 0.01 && this.arriving.front;
+    this.back.visible = shell > 0.01 && this.arriving.back;
     this.panel.visible = panel > 0.01;
-    this.plate.visible = plate;
+    this.plate.visible = plate && opened > 0;
+    // It opens the way a tube comes on: a line first, then a picture
+    this.plate.scale.set(Math.min(1, opened * 2.5), Math.max(0.004, opened * 1.6 - 0.6), 1);
   }
 }
