@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CAREER, EMAIL, PARTS, PROJECTS, VOICES } from "@/data";
-import { emit } from "@/lib/bus";
+import { emit, on, type Vitals } from "@/lib/bus";
 import { scrollToStop } from "@/lib/scroll";
 import styles from "./Terminal.module.css";
 
@@ -17,6 +17,7 @@ const HELP: [string, string][] = [
   ["contact", "how to reach me"],
   ["cd <layer>", "glass, pixels, copper, metal"],
   ["play", "the game on the console"],
+  ["top", "how the 3D is running here"],
   ["clear", "wipe the screen"],
 ];
 
@@ -35,6 +36,27 @@ const table = (rows: [string, string][]) => (
     ))}
   </dl>
 );
+
+/** Asks the 3D world how it is doing. It lives on another thread, so the answer takes a moment. */
+function Top() {
+  const [v, setV] = useState<Vitals | null>(null);
+  useEffect(() => {
+    const off = on("vitals", (seen) => {
+      setV(seen);
+      off();
+    });
+    emit("top");
+    return off;
+  }, []);
+  if (document.documentElement.dataset.world !== "on") return "nothing. This browser is showing the page without the 3D.";
+  const size = ([w, h]: [number, number]) => `${w} x ${h}`;
+  return table([
+    ["gpu", v?.gpu ?? "..."],
+    ["display", v ? `${size(v.canvas)}, ${v.hz} Hz` : "..."],
+    ["drawing", v ? `${size(v.scene)}, ${Math.round((100 * v.scene[0]) / v.canvas[0])}%` : "..."],
+    ["frames", v ? `${v.fps} a second, ${(v.late * 100).toFixed(1)}% late` : "..."],
+  ]);
+}
 
 function run(line: string): ReactNode {
   const [name, ...args] = line.trim().split(/\s+/);
@@ -89,6 +111,9 @@ function run(line: string): ReactNode {
     case "descent":
       setTimeout(() => emit("play", true), 300);
       return "falling.";
+    case "top":
+    case "htop":
+      return <Top />;
     case "exit":
     case "logout":
       setTimeout(() => scrollToStop("lab"), 250);

@@ -49,12 +49,19 @@ A visitor's browser draws the page and the 3D on one thread. A worker does not g
 - **Few shaders.** The first visit pays for each one, about a tenth of a second for the big ones. Whatever differs between
   two materials goes in a uniform, not in the source: every worn surface shares one program (`weather` in `surface.ts`),
   and so does everything see-through (`film` in `kit.ts`). Compile against the buffer you will draw into (`Lens.compile`).
-- **An even rhythm.** `pace.ts` decides how often to draw and how finely. It measures the screen's refresh and the cost of a
-  frame, and gives up pixels before it gives up rhythm. It is plain logic, so it can be tried on screens you do not own.
+- **An even rhythm.** `pace.ts` decides how often to draw and how finely. It measures the screen's refresh and what a frame
+  costs, at two sizes, because about half of that is the same at any size. Every machine drops a frame now and then, and
+  that proves nothing, so it only counts the ones the GPU had not finished. If there are too many it gives up pixels, but
+  only so many, then rhythm, and it keeps asking for both back. A GPU needs seconds to get up to speed: do not judge it
+  sooner. It is plain logic, so it can be tried on screens you do not own.
+- **Sharp at any size.** The canvas keeps its size, because changing it shows. When the scene is drawn smaller than that,
+  the last pass in `post.ts` enlarges it along its edges instead of across them. Grain goes on after, or it would be
+  enlarged as well.
 - **Nothing off screen.** The board skips the parts the camera cannot see, down to not moving them.
 
 To see what a visitor sees, record a trace in DevTools and look at the GPU process. Frame counters in the page or the worker
-can say 60 while the screen stands still. Test first visits with shaders the driver has not cached.
+can say 60 while the screen stands still. Test first visits with shaders the driver has not cached. On a machine you cannot
+reach, have somebody type `top` in the terminal on the page: it names the GPU and says how finely and how often it draws.
 
 ### The parts
 
@@ -63,7 +70,7 @@ can say 60 while the screen stands still. Test first visits with shaders the dri
 - `board.ts` builds the board that `route.ts` laid out. `surface.ts` adds the wear.
 - `parts/` is what stands on it, one file each, all of them working: they get a `Site` and return a `Part`. `kit.ts` is the
   box of pieces they are built from, `sculpt.ts` is the clay for anything made to be held.
-- `post.ts` is the lens: bloom, depth of field, grain.
+- `post.ts` is the lens: bloom, depth of field, sharpening, grain.
 - `senbonzakura.ts` is a secret.
 
 Reduced motion, no WebGL, no GPU and no JavaScript are all handled: the text always survives.

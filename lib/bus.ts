@@ -40,7 +40,13 @@ type Events = {
   sound: boolean;
   bankai: void;
   ready: void;
+  /** Somebody typed `top`, and what the 3D world has to say for itself. */
+  top: void;
+  vitals: Vitals;
 };
+
+/** `scene` is what gets drawn, `canvas` what that is brought up to. `late` is a share of the last few seconds. */
+export type Vitals = { gpu: string; hz: number; fps: number; late: number; scene: [number, number]; canvas: [number, number] };
 
 export type Button = "up" | "down" | "left" | "right" | "a" | "b";
 /** Bits of `held` are in the order browsers number a standard gamepad. Sticks run -1 to 1, up is negative. */

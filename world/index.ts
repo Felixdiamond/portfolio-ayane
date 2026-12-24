@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { Pace } from "./pace";
+import { Pace, type Sizes } from "./pace";
 import { ARRIVAL, CLAP, arrival } from "./arrival";
 import { CENTRE, bootScale } from "./boot";
-import { on, type Button, type PadState, type PartId } from "@/lib/bus";
+import { on, type Button, type PadState, type PartId, type Vitals } from "@/lib/bus";
 import { holdOf } from "@/lib/scroll";
 import { Board } from "./board";
 import { Console } from "./console";
@@ -121,14 +121,14 @@ export async function createWorld(init: Init, post: Post) {
   // Chrome and Safari only say who they are when asked this way; Firefox would rather you did not
   if (name === "WebKit WebGL") name = String(gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info")?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER));
   if (/swiftshader|llvmpipe|software|basic render/i.test(name)) throw new Error("no GPU here");
-  // Graphics built into an ordinary laptop chip share its memory, and every extra sample goes through it. Apple's and phones' do not
-  renderer.capabilities.samples = /intel|iris|uhd|radeon\(tm\) graphics/i.test(name) && !/\barc\b/i.test(name) ? 2 : 4;
+  // Clean edges are what a picture can be enlarged from, so these are the last thing to save on
+  renderer.capabilities.samples = Math.min(4, renderer.capabilities.maxSamples);
   const env = studio(renderer);
   post({ t: "step", step: "board" });
   const board = new Board(init.quality);
   post({ t: "step", step: "shell" });
-  const shell = new Console(init.quality);
-  const world = new World(init, post, renderer, env, board, shell);
+  const shell = new Console();
+  const world = new World(init, post, renderer, env, board, shell, name);
   post({ t: "step", step: "light" });
   await world.warm();
   post({ t: "step", step: "rehearse" });
@@ -147,9 +147,9 @@ export class World {
   private metal = new Metal();
   private name = new Name();
   private lens: Lens;
-  private pace: Pace;
+  private pace = new Pace({ max: 1, good: 1, min: 1 });
   private high: boolean;
-  private ratio: number;
+  private ratio = 1;
   private release: Senbonzakura;
   /** 0 on the page, 1 all the way into the game. */
   private play = 0;
@@ -177,6 +177,8 @@ export class World {
   private w = 1;
   private h = 1;
   private dpr = 1;
+  /** The size at which this screen looks sharp. */
+  private fine = 1;
   private calm: boolean;
   private scroll = 0;
   private lastScroll = 0;
@@ -215,20 +217,15 @@ export class World {
     private renderer: THREE.WebGLRenderer,
     env: THREE.Texture,
     private board: Board,
-    private shell: Console
+    private shell: Console,
+    private gpu: string
   ) {
     const high = init.quality === "high";
     this.calm = init.calm;
     this.scroll = this.lastScroll = init.scroll;
     this.nameAt = init.name;
     this.high = high;
-    this.ratio = init.layout.dpr;
-    const [max, min] = this.limits(init.layout.w, init.layout.h);
-    this.pace = new Pace(max, max, min);
-    this.dpr = max;
     renderer.toneMapping = THREE.NoToneMapping;
-    // What you see through the shell is blurred by it anyway
-    renderer.transmissionResolutionScale = 0.45;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.VSMShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -308,6 +305,7 @@ export class World {
       else this.release.start();
     });
     on("sheathe", () => this.release.sheathe());
+    on("top", () => this.tell("vitals", this.vitals()));
     this.relayout(init.layout);
   }
 
@@ -341,6 +339,7 @@ export class World {
       pass();
       await this.settled();
     }
+    this.lens.blind = true;
     const cast: THREE.Mesh[] = [];
     this.scene.traverse((o) => "material" in o && cast.push(o as THREE.Mesh));
     const only = (list: THREE.Mesh[]) => {
@@ -390,24 +389,46 @@ export class World {
       // Give up politely on slow phones: what is left will warm up as it is reached
       if (performance.now() - began > 4000) break;
     }
-    /* Now that nothing is new, see how long the real thing takes, and at what size it fits */
-    this.setDpr(Math.min(this.pace.dpr, this.pace.dpr * 0.5 + 0.2));
-    let worst = 0;
-    for (const id of [this.table[0].id, "lab"]) {
-      const r = this.table.find((t) => t.id === id);
-      if (!r) continue;
-      draw((r.from + r.to) / 2);
-      await this.settled();
-      worst = Math.max(worst, await this.settled(() => [0, 1, 2].forEach(() => draw((r.from + r.to) / 2))) / 3);
-    }
-    if (worst > 300) throw new Error("rendering in software, too slow to be worth it");
-    this.pace.aim(worst, this.w * this.h * this.dpr * this.dpr, this.w * this.h);
+    this.lens.blind = false;
+    await this.measure();
     this.setDpr(this.pace.dpr);
     this.glass.heal();
     this.screen.show("console");
     this.scroll = this.lastScroll = y;
     this.intro = 0;
     this.rehearsing = false;
+  }
+
+  /**
+   * Now that nothing is new, see how long the real thing takes: the heaviest
+   * scene, as small and as large as it will ever be drawn. Some of a frame costs
+   * the same at any size, and how much differs from one machine to the next.
+   */
+  private async measure() {
+    const { max, min } = this.sizes();
+    const lab = this.table.find((t) => t.id === "lab") ?? this.table[0];
+    const times = async (n: number) => {
+      const from = performance.now();
+      for (let i = 0; i < n; i++) {
+        this.scroll = this.lastScroll = (lab.from + lab.to) / 2;
+        this.render(0);
+      }
+      await this.settled(true);
+      return performance.now() - from;
+    };
+    const took: number[] = [];
+    for (const dpr of [min, max]) {
+      this.setDpr(dpr);
+      if ((await times(1)) > 600) throw new Error("rendering in software, too slow to be worth it");
+      // Finding out that it has finished takes time too, but the same whether it was one frame or four
+      const one = await times(1);
+      took.push(Math.max(0.1, (await times(4)) - one) / 3);
+      if (max < min * 1.05) break;
+    }
+    const view = this.w * this.h;
+    const [small, large = small] = took;
+    const each = Math.max(0, large - small) / (view * Math.max(0.01, max * max - min * min));
+    this.pace.aim(small - each * view * min * min, each, view);
   }
 
   /** What the driver has to build before it can draw this. Two things that look the same here share it. */
@@ -417,18 +438,22 @@ export class World {
   }
 
   /** Waits for the GPU to finish, without holding anybody else up. If that took a while, everybody gets a frame in. */
-  private async settled(work?: () => void) {
+  private async settled(timing = false) {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     const from = performance.now();
-    work?.();
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)!;
     gl.flush();
-    do await new Promise((r) => setTimeout(r));
-    while (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && !gl.isContextLost());
+    // A timer only gets a turn every four milliseconds. A message to yourself comes straight back
+    const { port1, port2 } = new MessageChannel();
+    const turn = () => new Promise<unknown>((r) => (timing ? ((port1.onmessage = r), port2.postMessage(0)) : setTimeout(r)));
+    do {
+      const asked = performance.now();
+      do await turn();
+      while (performance.now() - asked < 0.8);
+    } while (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && !gl.isContextLost());
+    port1.close();
     gl.deleteSync(sync);
-    const ms = performance.now() - from;
-    if (!work && ms > 9) await new Promise((r) => requestAnimationFrame(r));
-    return ms;
+    if (!timing && performance.now() - from > 9) await new Promise((r) => requestAnimationFrame(r));
   }
 
   private tell(name: string, payload: unknown) {
@@ -578,9 +603,10 @@ export class World {
   /* ------------------------------------------------------------- layout */
 
   private relayout(l: Layout) {
-    const resized = l.w !== this.w || l.h !== this.h;
+    const resized = l.w !== this.w || l.h !== this.h || l.dpr !== this.ratio;
     this.w = l.w;
     this.h = l.h;
+    this.ratio = l.dpr;
     this.table = l.stops.map(({ id, top, height }) => {
       const raw = STOPS[id];
       const y = Math.max(0, top + height / 2 - this.h / 2);
@@ -588,7 +614,9 @@ export class World {
       return { id, raw, stop: fill(raw), from: y - rest, to: y + rest };
     });
     if (resized) {
-      this.pace.fit(...this.limits());
+      const sizes = this.sizes();
+      this.pace.fit(sizes);
+      this.renderer.setSize(Math.round(this.w * sizes.out), Math.round(this.h * sizes.out), false);
       this.setDpr(this.pace.dpr);
       this.camera.aspect = this.w / this.h;
       this.release.resize(this.camera.aspect);
@@ -597,21 +625,31 @@ export class World {
     this.metal.engrave(l.heading);
   }
 
-  /** The finest and the coarsest worth drawing. In pixels, so a big monitor does not cost more than a laptop. */
-  private limits(w = this.w, h = this.h): [max: number, min: number] {
-    const { ratio, high } = this;
-    // Between a screen's own pixels there is still something to gain. Beyond them, on one that has no more, there is not
-    const budget = high ? (ratio > 1 ? 2.6e6 : 3.7e6) : 1.1e6;
-    const max = Math.min(high ? clamp(ratio, 1, 1.5) : ratio, Math.sqrt(budget / (w * h)));
-    return [max, Math.min(max, clamp(max * 0.5, 0.6, 1))];
+  /**
+   * How finely to draw. The canvas stays as it is; the scene may be smaller and
+   * is enlarged to fit, or larger when the screen has few pixels of its own.
+   * Counted in pixels too, so a big monitor does not cost more than a laptop.
+   */
+  private sizes(): Sizes & { out: number } {
+    const { w, h, ratio, high } = this;
+    const within = (dpr: number, millions: number) => Math.min(dpr, Math.sqrt((millions * 1e6) / (w * h)));
+    const max = !high ? within(ratio, 1.4) : ratio > 1 ? within(1.5, 2.6) : Math.max(within(1, 3.7), within(1.25, 2.9));
+    // On a screen this fine nobody sees the browser enlarge the last bit, and doing it here takes a pass over every pixel
+    const out = ratio > 1 ? Math.min(ratio, max) : within(1, 5.2);
+    // The smaller a screen's pixels, the fewer of them it takes to look sharp
+    this.fine = Math.pow(out, 0.7);
+    return { out, max, good: Math.min(max, within(this.fine * 0.85, 2.4)), min: Math.min(max, within(this.fine * 0.6, 2.4)) };
   }
 
+  /** The size of the scene, not of the canvas: changing that makes the browser start over, and shows. */
   private setDpr(dpr: number) {
     this.dpr = dpr;
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(Math.round(this.w * dpr), Math.round(this.h * dpr), false);
-    this.lens.resize(Math.round(this.w * dpr), Math.round(this.h * dpr));
-    this.backdrop.uniforms.uRes.value.set(Math.round(this.w * dpr), Math.round(this.h * dpr));
+    const w = Math.round(this.w * dpr);
+    const h = Math.round(this.h * dpr);
+    this.lens.resize(w, h);
+    // What shows through the shell is blurred by it, so half will do. But it cannot shrink all the way along with the rest
+    this.renderer.transmissionResolutionScale = clamp((0.45 * this.fine) / dpr, 0.45, 0.6);
+    this.backdrop.uniforms.uRes.value.set(w, h);
   }
 
   /* -------------------------------------------------------------- frame */
@@ -637,7 +675,7 @@ export class World {
     let first = true;
     let stopped = false;
     let sync: WebGLSync | null = null;
-    let early = false;
+    let went = { done: true, early: false };
     const loop = (now: number) => {
       if (stopped) return;
       requestAnimationFrame(loop);
@@ -647,7 +685,7 @@ export class World {
       pace.listen(gap);
       const ms = now - this.last;
       if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.SIGNALED) {
-        early = ms < pace.wanted - pace.period / 2;
+        went = { done: true, early: ms < pace.wanted - pace.period / 2 };
         gl.deleteSync(sync);
         sync = null;
       }
@@ -657,12 +695,14 @@ export class World {
         stopped = true;
         return this.post({ t: "failed", reason: "rendering in software, too slow to be worth it" });
       }
-      if (pace.frame(ms, early)) this.setDpr(pace.dpr);
+      // Asking for more takes a moment, so it waits for one when nothing is going on
+      const idle = this.intro === 1 && this.speed < 0.01 && !this.inGame && !this.release.active;
+      if (pace.frame(ms, went, idle)) this.setDpr(pace.dpr);
       this.render(Math.min(ms / 1000, 0.05));
-      early = false;
+      // Whether the GPU is done by the next refresh says how full it is, and who is to blame if that comes late
+      went = { done: false, early: false };
       if (sync) gl.deleteSync(sync);
-      // On a fast screen: was there time to spare for drawing more often?
-      sync = pace.every > 1 ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       this.frames.push(ms);
       if (this.frames.length > 240) this.frames.shift();
       if (first) this.post({ t: "ready" });
@@ -972,6 +1012,21 @@ export class World {
     this.lens.speed = still ? 0 : this.speed;
     this.backdrop.prepare(this.renderer);
     this.lens.render(this.scene, this.camera, still ? 0 : time);
+  }
+
+  /** How it is getting on, on a machine I cannot see. */
+  private vitals(): Vitals {
+    const { pace, dpr, w, h, frames } = this;
+    const { width, height } = this.renderer.domElement;
+    const spent = frames.reduce((a, b) => a + b, 0) || 1;
+    return {
+      gpu: this.gpu,
+      hz: Math.round(1000 / pace.period),
+      fps: Math.round((1000 * frames.length) / spent),
+      late: frames.filter((ms) => ms > pace.wanted + pace.period * 0.6).length / Math.max(1, frames.length),
+      scene: [Math.round(w * dpr), Math.round(h * dpr)],
+      canvas: [width, height],
+    };
   }
 
   /** Real state, straight from the simulation: for tests, and for poking at from the console. */

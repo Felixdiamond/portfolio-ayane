@@ -82,8 +82,8 @@ export class Console {
   private plate: THREE.Mesh;
   private arriving = { front: true, back: true };
 
-  constructor(quality: "high" | "low") {
-    const shell = this.shellMaterial(quality);
+  constructor() {
+    const shell = this.shellMaterial();
 
     /* Faceplate, with openings for the glass and the controls */
     const face = roundedShape(BODY_W, BODY_H, BODY_R) as THREE.Shape;
@@ -110,7 +110,7 @@ export class Console {
     backGeo.translate(0, 0, -1.36);
     this.back.add(new THREE.Mesh(backGeo, shell));
     // Nearest first. What a pane covers is then skipped, rather than worked out in full and painted over
-    if (quality === "high") [lid.renderOrder, wall.renderOrder] = [-2, -1];
+    [lid.renderOrder, wall.renderOrder] = [-2, -1];
 
     /* Buttons */
     const ink = this.solid("#15181a", 0.5);
@@ -290,30 +290,19 @@ export class Console {
     (this.ribbon.material as THREE.MeshPhysicalMaterial).emissiveIntensity = Math.min(1.5, Math.max(0, gap - 0.9) * 0.55);
   }
 
-  private shellMaterial(quality: "high" | "low") {
-    const m =
-      quality === "high"
-        ? new THREE.MeshPhysicalMaterial({
-            color: "#e9f1f2",
-            transmission: 1,
-            thickness: 1.35,
-            roughness: 0.045,
-            ior: 1.52,
-            dispersion: 6,
-            attenuationColor: new THREE.Color("#4e636c"),
-            attenuationDistance: 2.2,
-            specularIntensity: 1,
-            envMapIntensity: 1.5,
-          })
-        : new THREE.MeshPhysicalMaterial({
-            color: "#8fa4ab",
-            transparent: true,
-            opacity: 0.26,
-            roughness: 0.08,
-            metalness: 0,
-            envMapIntensity: 2.4,
-            depthWrite: false,
-          });
+  private shellMaterial() {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: "#e9f1f2",
+      transmission: 1,
+      thickness: 1.35,
+      roughness: 0.045,
+      ior: 1.52,
+      dispersion: 6,
+      attenuationColor: new THREE.Color("#4e636c"),
+      attenuationDistance: 2.2,
+      specularIntensity: 1,
+      envMapIntensity: 1.5,
+    });
     // Handled glass: smudges in the gloss, a few hairlines, a little waviness
     weather(m, {
       smudge: 0.1,
